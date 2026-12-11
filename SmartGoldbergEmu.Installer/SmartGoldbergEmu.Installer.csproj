@@ -1,0 +1,66 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="..\Version.props" />
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>SmartGoldbergEmu.Installer</RootNamespace>
+    <AssemblyName>SmartGoldbergEmu-Setup</AssemblyName>
+    <LangVersion>7.3</LangVersion>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <Deterministic>true</Deterministic>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+    <ApplicationIcon>..\Resources\Icons\SteamGoldx128.ico</ApplicationIcon>
+    <StartupObject>SmartGoldbergEmu.Installer.Program</StartupObject>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+  </PropertyGroup>
+
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|x64' ">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+  </PropertyGroup>
+
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|x64' ">
+    <DebugSymbols>false</DebugSymbols>
+    <DebugType>none</DebugType>
+    <AllowedReferenceRelatedFileExtensions>.none</AllowedReferenceRelatedFileExtensions>
+    <Optimize>true</Optimize>
+    <DefineConstants>TRACE</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <_InstallerMainExePath>$(MSBuildProjectDirectory)\..\bin\$(Configuration)\SmartGoldbergEmu.exe</_InstallerMainExePath>
+    <_InstallerReadmePath>$(MSBuildProjectDirectory)\..\README.md</_InstallerReadmePath>
+    <_InstallerLicensePath>$(MSBuildProjectDirectory)\..\LICENSE</_InstallerLicensePath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="$(_InstallerMainExePath)" Condition="Exists('$(_InstallerMainExePath)')">
+      <LogicalName>Payload.SmartGoldbergEmu.exe</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(_InstallerReadmePath)" Condition="Exists('$(_InstallerReadmePath)')">
+      <LogicalName>Payload.README.md</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(_InstallerLicensePath)" Condition="Exists('$(_InstallerLicensePath)')">
+      <LogicalName>Payload.LICENSE</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <Target Name="VerifyInstallerPayload" BeforeTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Error Condition="!Exists('$(_InstallerMainExePath)')"
+           Text="Cannot build SmartGoldbergEmu-Setup.exe: built binary not found at '$(_InstallerMainExePath)'. Build SmartGoldbergEmu.csproj in '$(Configuration)|x64' first." />
+    <Error Condition="!Exists('$(_InstallerReadmePath)')"
+           Text="Cannot build SmartGoldbergEmu-Setup.exe: README.md not found at '$(_InstallerReadmePath)'." />
+    <Error Condition="!Exists('$(_InstallerLicensePath)')"
+           Text="Cannot build SmartGoldbergEmu-Setup.exe: LICENSE not found at '$(_InstallerLicensePath)'." />
+  </Target>
+</Project>

@@ -128,11 +128,12 @@ function Resolve-SignPfx {
 function Resolve-PfxPassword {
     param(
         [string]$PfxResolved,
-        [string]$ExplicitPassword,
+        [bool]$HasExplicitPassword = $false,
+        [string]$ExplicitPassword = '',
         [switch]$NonInteractive
     )
 
-    if ($PSBoundParameters.ContainsKey('Password')) {
+    if ($HasExplicitPassword) {
         if ([string]::IsNullOrEmpty($ExplicitPassword)) { return $null }
         return $ExplicitPassword
     }
@@ -191,7 +192,7 @@ foreach ($t in $Target) {
     $resolvedTargets += $path
 }
 
-$pfxPassword = Resolve-PfxPassword -PfxResolved $pfxResolved -ExplicitPassword $Password -NonInteractive:$NonInteractive
+$pfxPassword = Resolve-PfxPassword -PfxResolved $pfxResolved -HasExplicitPassword ($PSBoundParameters.ContainsKey('Password')) -ExplicitPassword $Password -NonInteractive:$NonInteractive
 $skipTimestamp = Resolve-SkipTimestamp -PfxResolved $pfxResolved -ExplicitSkip:$SkipTimestamp
 $timestampToUse = $TimestampUrl
 if ($env:SGE_SIGN_TIMESTAMP_URL) {

@@ -67,6 +67,27 @@ namespace SmartGoldbergEmu.Models
         // Shared LAN chat window size (ui_settings.ini). Location is not restored (each chat centers on parent).
         public WindowState LanChatWindowState { get; set; }
 
+        // Optional Workshop & Mod Manager (downloads SteamCMD on restart when enabled).
+        public bool WorkshopModManagerEnabled { get; set; }
+
+        // Automatically sync enabled mods to Paradox documents (e.g. Stellaris dlc_load.json / .mod) before launch.
+        public bool ParadoxModAutoSyncEnabled { get; set; }
+
+        // Optional saved Steam account username for SteamCMD Workshop downloads (password is never persisted).
+        public string WorkshopSteamCmdUsername { get; set; }
+
+        // Selected LAN/ZeroTier adapter keys (Id or Name) for directed UDP broadcast.
+        public List<string> LanSelectedNetworks { get; set; }
+
+        // Additional custom IPv4 broadcast targets (e.g. ZeroTier subnet broadcast IPs).
+        public List<string> LanExtraBroadcastIps { get; set; }
+
+        // Optional Friend Hub base URL for modpack sharing.
+        public string FriendHubUrl { get; set; }
+
+        // Optional Friend Hub X-Admin-Token (never logged).
+        public string FriendHubAdminToken { get; set; }
+
         public ApplicationSettings()
         {
             ThemeMode = ThemeMode.System;
@@ -92,6 +113,13 @@ namespace SmartGoldbergEmu.Models
             // Null until read from ui_settings.ini or saved from LanPlayersForm (avoid writing defaults on unrelated UI saves).
             LanListWindowState = null;
             LanChatWindowState = null;
+            WorkshopModManagerEnabled = false;
+            ParadoxModAutoSyncEnabled = true;
+            WorkshopSteamCmdUsername = string.Empty;
+            LanSelectedNetworks = new List<string>();
+            LanExtraBroadcastIps = new List<string>();
+            FriendHubUrl = string.Empty;
+            FriendHubAdminToken = string.Empty;
         }
     }
 }

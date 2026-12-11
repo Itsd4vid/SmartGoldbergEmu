@@ -100,6 +100,17 @@ namespace SmartGoldbergEmu.Constants
         // Semicolon-separated seen peers: steamId|displayName|utcTicks|avatarHash (local only).
         public const string SettingKeyLanSeenPeers = "lan_seen_peers";
 
+        // Multi-adapter LAN / ZeroTier broadcast targets and optional Friend Hub settings.
+        public const string SettingKeyLanSelectedNetworks = "lan_selected_networks";
+        public const string SettingKeyLanExtraBroadcastIps = "lan_extra_broadcast_ips";
+        public const string SettingKeyFriendHubUrl = "friend_hub_url";
+        public const string SettingKeyFriendHubAdminToken = "friend_hub_admin_token";
+
+        // Optional Workshop & Mod Manager (SteamCMD + Paradox mod sync).
+        public const string SettingKeyWorkshopModManagerEnabled = "workshop_mod_manager_enabled";
+        public const string SettingKeyParadoxModAutoSyncEnabled = "paradox_mod_auto_sync_enabled";
+        public const string SettingKeyWorkshopSteamCmdUsername = "workshop_steamcmd_username";
+
         // Light, Dark, or System.
         public const string SettingKeyThemeMode = "theme_mode";
 

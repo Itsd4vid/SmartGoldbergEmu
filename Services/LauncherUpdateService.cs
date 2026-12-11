@@ -20,13 +20,15 @@ namespace SmartGoldbergEmu.Services
 {
     public static class LauncherUpdateService
     {
+        private const int FriendHubTimeoutSeconds = 5;
         private const int HttpTimeoutSeconds = 10;
         private const int StartupUpdateCheckTimeoutSeconds = 15;
         private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(10);
         private static readonly string[] InstallSkipDirectoryNames =
         {
             PathConstants.GamesDirectoryFolderName,
-            PathConstants.GoldbergDirectoryFolderName
+            PathConstants.GoldbergDirectoryFolderName,
+            WorkshopConstants.WorkshopRootFolderName
         };
 
         // Contiguous UI bands: download is usually longest; extract is byte-tracked.
@@ -44,11 +46,12 @@ namespace SmartGoldbergEmu.Services
         private static string _latestVersion;
         private static string _lastCancelledUpdateVersion;
         private static volatile bool _exitRequestedForStagedUpdate;
+        private static int _backgroundCheckInProgress;
 
         private const string MissingReleaseDigestMessage =
-            "Latest GitHub release zip is missing a SHA-256 digest; refusing to download.";
+            "Latest release zip is missing a SHA-256 digest; refusing to download.";
         private const string UntrustedDownloadUrlMessage =
-            "Latest GitHub release zip URL is not a trusted HTTPS GitHub download URL.";
+            "Latest release zip URL is not a trusted download URL.";
 
         // Application.Exit() before Application.Run does not stop startup; Program checks this and exits so the updater can apply.
         public static bool ExitRequestedForStagedUpdate => _exitRequestedForStagedUpdate;
@@ -67,6 +70,53 @@ namespace SmartGoldbergEmu.Services
         private const string MissingReleaseTagMessage =
             "Latest GitHub release did not include a version tag.";
 
+        internal static bool IsAutoUpdateEnabled()
+        {
+            try
+            {
+                ApplicationSettings settings = ServiceLocator.AppDataService?.LoadApplicationSettings();
+                return settings == null || settings.AutoUpdate;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        internal static bool TryBuildFriendHubLatestReleaseUrl(out string hubLatestUrl, out string normalizedHubBase)
+        {
+            hubLatestUrl = null;
+            normalizedHubBase = null;
+
+            try
+            {
+                string rawHubUrl = ServiceLocator.AppDataService?.GetFriendHubUrl();
+                string normalized = ModpackSyncService.NormalizeHubBaseUrl(rawHubUrl);
+                if (string.IsNullOrEmpty(normalized))
+                    return false;
+
+                normalizedHubBase = normalized;
+                hubLatestUrl = normalized + "/api/launcher/latest";
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string GetCurrentNormalizedFriendHubBaseUrl()
+        {
+            try
+            {
+                return ModpackSyncService.NormalizeHubBaseUrl(ServiceLocator.AppDataService?.GetFriendHubUrl());
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
+
         public static async Task<UpdateCheckResult> CheckForUpdatesAsync(
             bool isStartup = false,
             bool requireDownloadAsset = true)
@@ -78,6 +128,26 @@ namespace SmartGoldbergEmu.Services
                 TimedOut = false
             };
 
+            if (isStartup && !IsAutoUpdateEnabled())
+            {
+                ServiceLocator.LogService?.LogDebug("Launcher auto-update is disabled; skipping startup update check.");
+                return result;
+            }
+
+            _downloadUrl = null;
+            _expectedSha256Hex = null;
+            _latestVersion = null;
+
+            if (TryBuildFriendHubLatestReleaseUrl(out string hubLatestUrl, out string normalizedHubBase))
+            {
+                UpdateCheckResult hubResult = await TryCheckFriendHubLatestReleaseAsync(
+                    hubLatestUrl,
+                    normalizedHubBase,
+                    requireDownloadAsset).ConfigureAwait(false);
+                if (hubResult != null)
+                    return hubResult;
+            }
+
             if (!LauncherReleaseConstants.TryGetReleasesApiUrl(out string releasesApiUrl))
             {
                 result.ErrorMessage = ReleaseRepositoryNotConfiguredMessage;
@@ -88,10 +158,11 @@ namespace SmartGoldbergEmu.Services
             {
                 _downloadUrl = null;
                 _expectedSha256Hex = null;
+                _latestVersion = null;
                 using (var httpService = HttpServiceFactory.Create(TimeSpan.FromSeconds(HttpTimeoutSeconds)))
                 {
                     using (HttpResponseMessage response = await httpService
-                        .GetAsync(releasesApiUrl)
+                        .GetAsync(releasesApiUrl, ServiceLocator.ApplicationLifetimeToken)
                         .ConfigureAwait(false))
                     {
                         if (!await EnsureReleaseHttpSucceededAsync(response, result).ConfigureAwait(false))
@@ -101,15 +172,7 @@ namespace SmartGoldbergEmu.Services
                         if (!TryParseLatestReleaseJson(json, result, requireDownloadAsset))
                             return result;
 
-                        string currentVersion = GetInstalledVersion();
-                        result.CurrentVersion = currentVersion;
-
-                        if (string.IsNullOrEmpty(currentVersion))
-                            result.UpdateAvailable = true;
-                        else if (VersionComparisonHelper.IsNewerVersion(currentVersion, _latestVersion))
-                            result.UpdateAvailable = true;
-
-                        result.Success = true;
+                        PopulateVersionComparisonResult(result);
                     }
                 }
             }
@@ -124,6 +187,94 @@ namespace SmartGoldbergEmu.Services
             }
 
             return result;
+        }
+
+        private static async Task<UpdateCheckResult> TryCheckFriendHubLatestReleaseAsync(
+            string hubLatestUrl,
+            string normalizedHubBase,
+            bool requireDownloadAsset)
+        {
+            var hubResult = new UpdateCheckResult
+            {
+                Success = false,
+                UpdateAvailable = false,
+                TimedOut = false
+            };
+
+            try
+            {
+                using (var httpService = HttpServiceFactory.Create(TimeSpan.FromSeconds(FriendHubTimeoutSeconds)))
+                using (HttpResponseMessage response = await httpService
+                    .GetAsync(hubLatestUrl, ServiceLocator.ApplicationLifetimeToken)
+                    .ConfigureAwait(false))
+                {
+                    if (response == null || !response.IsSuccessStatusCode)
+                    {
+                        string statusLabel = response != null
+                            ? ((int)response.StatusCode).ToString()
+                            : "empty response";
+                        ServiceLocator.LogService?.LogDebug(
+                            $"Friend Hub launcher release check returned {statusLabel}; falling back to GitHub.");
+                        return null;
+                    }
+
+                    string json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    bool requireVerifiedDownload = requireDownloadAsset || !string.IsNullOrEmpty(json);
+                    if (!TryParseLatestReleaseJson(
+                        json,
+                        hubResult,
+                        requireDownloadAsset: requireDownloadAsset,
+                        configuredFriendHubUrl: normalizedHubBase))
+                    {
+                        ServiceLocator.LogService?.LogDebug(
+                            $"Friend Hub launcher release response failed validation ({hubResult.ErrorMessage}); falling back to GitHub.");
+                        _downloadUrl = null;
+                        _expectedSha256Hex = null;
+                        _latestVersion = null;
+                        return null;
+                    }
+
+                    // Friend Hub release feed must always include a validated asset URL and SHA-256 when downloading.
+                    if (requireVerifiedDownload
+                        && requireDownloadAsset
+                        && (string.IsNullOrEmpty(_downloadUrl) || string.IsNullOrEmpty(_expectedSha256Hex)))
+                    {
+                        ServiceLocator.LogService?.LogDebug(
+                            "Friend Hub launcher release response lacked verified download metadata; falling back to GitHub.");
+                        _downloadUrl = null;
+                        _expectedSha256Hex = null;
+                        _latestVersion = null;
+                        return null;
+                    }
+
+                    PopulateVersionComparisonResult(hubResult);
+                    ServiceLocator.LogService?.LogDebug(
+                        $"Resolved launcher release {hubResult.LatestVersion} from Friend Hub.");
+                    return hubResult;
+                }
+            }
+            catch (Exception ex)
+            {
+                ServiceLocator.LogService?.LogDebug(
+                    $"Friend Hub launcher release check failed ({ex.Message}); falling back to GitHub.");
+                _downloadUrl = null;
+                _expectedSha256Hex = null;
+                _latestVersion = null;
+                return null;
+            }
+        }
+
+        private static void PopulateVersionComparisonResult(UpdateCheckResult result)
+        {
+            string currentVersion = GetInstalledVersion();
+            result.CurrentVersion = currentVersion;
+
+            if (string.IsNullOrEmpty(currentVersion))
+                result.UpdateAvailable = true;
+            else if (VersionComparisonHelper.IsNewerVersion(currentVersion, _latestVersion))
+                result.UpdateAvailable = true;
+
+            result.Success = true;
         }
 
         // True when the response is usable; false when result.ErrorMessage is set.
@@ -170,12 +321,25 @@ namespace SmartGoldbergEmu.Services
             return false;
         }
 
-        private static bool TryParseLatestReleaseJson(
+        internal static bool TryParseLatestReleaseJson(
             string json,
             UpdateCheckResult result,
-            bool requireDownloadAsset)
+            bool requireDownloadAsset,
+            string configuredFriendHubUrl = null)
         {
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                result.ErrorMessage = "Release metadata JSON is empty.";
+                return false;
+            }
+
             var releaseData = JsonObject.Parse(json);
+            if (releaseData == null)
+            {
+                result.ErrorMessage = "Release metadata JSON could not be parsed.";
+                return false;
+            }
+
             _latestVersion = releaseData["tag_name"]?.ToString();
             result.LatestVersion = _latestVersion;
             result.ReleaseNotes = releaseData["body"]?.ToString();
@@ -225,7 +389,7 @@ namespace SmartGoldbergEmu.Services
 
             if (requireDownloadAsset)
             {
-                if (!PathValidationHelper.IsTrustedGitHubReleaseDownloadUrl(_downloadUrl))
+                if (!PathValidationHelper.IsTrustedLauncherDownloadUrl(_downloadUrl, configuredFriendHubUrl))
                 {
                     result.ErrorMessage = UntrustedDownloadUrlMessage;
                     _downloadUrl = null;
@@ -272,7 +436,9 @@ namespace SmartGoldbergEmu.Services
                                 : checkResult.ErrorMessage);
                 }
 
-                ReleaseAssetIntegrityHelper.EnsureTrustedGitHubHttpsDownloadUrl(_downloadUrl);
+                ReleaseAssetIntegrityHelper.EnsureTrustedLauncherDownloadUrl(
+                    _downloadUrl,
+                    GetCurrentNormalizedFriendHubBaseUrl());
 
                 if (Directory.Exists(workRoot))
                     Directory.Delete(workRoot, true);
@@ -468,8 +634,17 @@ namespace SmartGoldbergEmu.Services
 
         public static void CheckForUpdatesWithUISync(ILogService logger, bool isStartup = false)
         {
-            if (!LauncherReleaseConstants.TryGetReleasesApiUrl(out _))
+            if (isStartup && !IsAutoUpdateEnabled())
+            {
+                logger?.LogDebug("Launcher auto-update is disabled; skipping startup update check.");
                 return;
+            }
+
+            if (!LauncherReleaseConstants.TryGetReleasesApiUrl(out _)
+                && !TryBuildFriendHubLatestReleaseUrl(out _, out _))
+            {
+                return;
+            }
 
             try
             {
@@ -565,6 +740,12 @@ namespace SmartGoldbergEmu.Services
             Control uiOwner,
             bool isStartup = false)
         {
+            if (isStartup && !IsAutoUpdateEnabled())
+            {
+                logger?.LogDebug("Launcher auto-update is disabled; skipping startup update check.");
+                return;
+            }
+
             await FetchLatestAndPresentOnUiAsync(
                 logger,
                 uiOwner,
@@ -581,6 +762,88 @@ namespace SmartGoldbergEmu.Services
                         uiOwner,
                         () => RunDownloadAndApplyWithProgressFormAsync(logger)).ConfigureAwait(true);
                 }).ConfigureAwait(false);
+        }
+
+        public static async Task CheckForUpdatesSilentlyInBackgroundAsync(ILogService logger, Form uiOwner)
+        {
+            if (uiOwner == null || uiOwner.IsDisposed || uiOwner.Disposing)
+                return;
+
+            if (!IsAutoUpdateEnabled() || ServiceLocator.ApplicationLifetimeToken.IsCancellationRequested)
+                return;
+
+            if (Interlocked.CompareExchange(ref _backgroundCheckInProgress, 1, 0) != 0)
+                return;
+
+            try
+            {
+                UpdateCheckResult result = await Task.Run(() => CheckForUpdatesAsync(isStartup: true))
+                    .ConfigureAwait(false);
+
+                if (result == null || !result.Success || !result.UpdateAvailable)
+                    return;
+
+                if (string.Equals(_lastCancelledUpdateVersion, result.LatestVersion, StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                if (uiOwner.IsDisposed
+                    || uiOwner.Disposing
+                    || ServiceLocator.ApplicationLifetimeToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                await ControlInvokeAsyncHelper.InvokeAsync(uiOwner, async () =>
+                {
+                    if (uiOwner.IsDisposed
+                        || uiOwner.Disposing
+                        || !uiOwner.IsHandleCreated
+                        || ServiceLocator.ApplicationLifetimeToken.IsCancellationRequested)
+                    {
+                        return;
+                    }
+
+                    Form activeForm = Form.ActiveForm;
+                    if (activeForm != null && activeForm != uiOwner && activeForm.Modal)
+                    {
+                        logger?.LogDebug("Deferring background launcher update prompt while a modal dialog is open.");
+                        return;
+                    }
+
+                    if (string.Equals(_lastCancelledUpdateVersion, result.LatestVersion, StringComparison.OrdinalIgnoreCase))
+                        return;
+
+                    logger?.LogMessage(
+                        $"Background check found launcher update: {result.LatestVersion} (current: {result.CurrentVersion ?? "unknown"})");
+
+                    var dialogResult = ChangelogForm.ShowDialogIfAlive(
+                        uiOwner,
+                        BuildBackgroundUpdateChangelogContent(result));
+
+                    if (dialogResult == DialogResult.OK)
+                    {
+                        logger?.LogDebug("User chose to install background-detected launcher update.");
+                        _lastCancelledUpdateVersion = null;
+                        await RunDownloadAndApplyWithProgressFormAsync(logger).ConfigureAwait(true);
+                    }
+                    else
+                    {
+                        logger?.LogDebug("User deferred background-detected launcher update.");
+                        _lastCancelledUpdateVersion = result.LatestVersion;
+                    }
+                }).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                logger?.LogDebug("Background launcher update check failed: " + ex.Message);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _backgroundCheckInProgress, 0);
+            }
         }
 
         // Confirm via changelog, then download latest release and apply even when already on that version.
@@ -726,6 +989,15 @@ namespace SmartGoldbergEmu.Services
                     logger?.LogMessage(
                         $"Launcher update available: {result.LatestVersion} (current: {result.CurrentVersion ?? "unknown"})");
 
+                    if (isStartup && IsAutoUpdateEnabled())
+                    {
+                        logger?.LogMessage(
+                            $"Auto-update enabled; installing launcher update {result.LatestVersion} automatically.");
+                        _lastCancelledUpdateVersion = null;
+                        await installWhenUserAcceptedOkAsync().ConfigureAwait(true);
+                        return;
+                    }
+
                     var dialogResult = ChangelogForm.ShowDialogIfAlive(owner, BuildUpdateChangelogContent(result, isStartup));
 
                     if (dialogResult == DialogResult.OK)
@@ -836,6 +1108,19 @@ namespace SmartGoldbergEmu.Services
                 proceedQuestion: string.Empty,
                 okButtonText: "Install",
                 cancelButtonText: isStartup ? "Skip" : null,
+                manualDownloadLinks: BuildManualDownloadLinks(),
+                showManualDownloadCaption: false);
+        }
+
+        private static ChangelogDialogContent BuildBackgroundUpdateChangelogContent(UpdateCheckResult result)
+        {
+            return CreateChangelogContent(
+                result,
+                "A new version of SmartGoldbergEmu is available.",
+                additionalInfo: BuildUpdateAvailableVersionSummary(result),
+                proceedQuestion: string.Empty,
+                okButtonText: "Update && Restart Now",
+                cancelButtonText: "Later",
                 manualDownloadLinks: BuildManualDownloadLinks(),
                 showManualDownloadCaption: false);
         }

@@ -44,13 +44,14 @@ Resources/Embedded/SmartGoldbergEmu.LauncherUpdate.exe
 # --- Local dev only (wrappers, certs, build helpers; canonical scripts in .github/scripts/) ---
 /batch/
 /tools/
-/scripts/
+/scripts/*
 .github/certs/*.pfx
 publish-release.bat
 
 # --- Portable runtime beside SmartGoldbergEmu.exe (PathConstants) ---
 games/
 goldberg/
+workshop/
 GSE Saves/
 steamapps/
 temp/

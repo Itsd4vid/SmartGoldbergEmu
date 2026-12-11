@@ -1,5 +1,6 @@
-# Builds Release and produces a versioned zip under dist/.
-# Stages SmartGoldbergEmu.exe (+ .config when present) and README.md from repo root.
+# Builds Release and produces a versioned zip and standalone Setup .exe under dist/.
+# Stages SmartGoldbergEmu.exe (+ .config when present) and README.md from repo root into the zip,
+# and copies SmartGoldbergEmu.Installer\bin\Release\SmartGoldbergEmu-Setup.exe to dist\<BaseName>-Setup.exe.
 # Skips local dev artifacts: *.log, *.cfg, games\, goldberg\.
 #
 # Usage (from repo root):
@@ -7,6 +8,7 @@
 #   powershell -ExecutionPolicy Bypass -File .github\scripts\package-release.ps1 -SkipBuild
 #   powershell -ExecutionPolicy Bypass -File .github\scripts\package-release.ps1 -NoSign
 #   powershell -ExecutionPolicy Bypass -File .github\scripts\package-release.ps1 -SignPfxPath .github\certs\SmartGoldbergEmu-ci.pfx
+#   powershell -ExecutionPolicy Bypass -File .github\scripts\package-release.ps1 -SkipBuild -NoSign -OutputDir C:\Temp\sge-dist
 # Signs when a PFX exists: scripts\certs\SmartGoldbergEmu.pfx (local dev), else .github\certs\SmartGoldbergEmu-ci.pfx
 # (Actions generates the CI PFX via export-ci-codesign-cert.ps1 before this script; no TSA round-trip for CI cert).
 
@@ -16,10 +18,12 @@ param(
     [string]$SignPfxPath = '',
     [string]$SignPassword = '',
     [string]$PackageBaseName = '',
-    [switch]$RequirePreviewPackageName
+    [switch]$RequirePreviewPackageName,
+    [string]$OutputDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 Set-Location $repoRoot
 . (Join-Path $PSScriptRoot 'version-props.ps1')
@@ -32,7 +36,8 @@ function Find-MSBuild {
     }
     $candidates = @(
         "${env:ProgramFiles}\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe",
-        "${env:ProgramFiles}\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe"
+        "${env:ProgramFiles}\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe",
+        "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\amd64\MSBuild.exe"
     )
     foreach ($c in $candidates) {
         if (Test-Path $c) { return $c }
@@ -42,19 +47,48 @@ function Find-MSBuild {
     throw 'MSBuild not found. Install Visual Studio or Build Tools with the MSBuild workload.'
 }
 
+function Invoke-SignReleaseTarget {
+    param(
+        [string]$TargetPath,
+        [string]$PfxPath,
+        [string]$Description = '',
+        [bool]$HasExplicitPassword = $false,
+        [string]$ExplicitPassword = ''
+    )
+
+    $signScript = Join-Path $PSScriptRoot 'sign-release.ps1'
+    if (-not (Test-Path $signScript)) {
+        throw "Signing requested but .github\scripts\sign-release.ps1 is missing."
+    }
+    if (-not (Test-Path $PfxPath)) {
+        throw "Signing PFX not found: $PfxPath"
+    }
+
+    $signArgs = @{
+        Configuration  = 'Release'
+        PfxPath        = $PfxPath
+        Target         = @($TargetPath)
+        NonInteractive = $true
+    }
+    if (-not [string]::IsNullOrWhiteSpace($Description)) {
+        $signArgs['Description'] = $Description
+    }
+    if ($HasExplicitPassword) {
+        $signArgs['Password'] = $ExplicitPassword
+    }
+    elseif ($PfxPath -match '[\\/]\.github[\\/]certs[\\/]SmartGoldbergEmu-ci\.pfx$') {
+        $signArgs['Password'] = ''
+    }
+
+    Write-Host "Authenticode signing $TargetPath ($PfxPath)..."
+    & $signScript @signArgs
+    if ($LASTEXITCODE -ne 0) { throw "sign-release.ps1 failed for $TargetPath." }
+}
+
 $releaseDir = Join-Path $repoRoot 'bin\Release'
 $exePath = Join-Path $releaseDir 'SmartGoldbergEmu.exe'
-
-if (-not $SkipBuild) {
-    $msbuild = Find-MSBuild
-    Write-Host "Building SmartGoldbergEmu.csproj (Release; embeds launcher updater)..."
-    & $msbuild (Join-Path $repoRoot 'SmartGoldbergEmu.csproj') /t:Rebuild /p:Configuration=Release /p:Platform=x64 /m /v:m /nologo
-    if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE." }
-}
-
-if (-not (Test-Path $exePath)) {
-    throw "Missing $exePath. Build Release first or run without -SkipBuild."
-}
+$installerProj = Join-Path $repoRoot 'SmartGoldbergEmu.Installer\SmartGoldbergEmu.Installer.csproj'
+$installerExePath = Join-Path $repoRoot 'SmartGoldbergEmu.Installer\bin\Release\SmartGoldbergEmu-Setup.exe'
 
 $pfxToUse = ''
 if (-not $NoSign) {
@@ -69,29 +103,60 @@ if (-not $NoSign) {
     }
 }
 
-if (-not [string]::IsNullOrWhiteSpace($pfxToUse)) {
-    $signScript = Join-Path $PSScriptRoot 'sign-release.ps1'
-    if (-not (Test-Path $signScript)) {
-        throw "Signing requested but .github\scripts\sign-release.ps1 is missing."
+$hasSignPassword = $PSBoundParameters.ContainsKey('SignPassword')
+
+if (-not $SkipBuild) {
+    $msbuild = Find-MSBuild
+    Write-Host "Building SmartGoldbergEmu.csproj (Release|x64; embeds launcher updater)..."
+    & $msbuild (Join-Path $repoRoot 'SmartGoldbergEmu.csproj') /t:Rebuild /p:Configuration=Release /p:Platform=x64 /m /v:m /nologo
+    if ($LASTEXITCODE -ne 0) { throw "MSBuild failed for SmartGoldbergEmu.csproj with exit code $LASTEXITCODE." }
+
+    if (-not (Test-Path $exePath)) {
+        throw "Missing $exePath after build."
     }
-    if (-not (Test-Path $pfxToUse)) {
-        throw "Signing PFX not found: $pfxToUse"
+
+    if (-not [string]::IsNullOrWhiteSpace($pfxToUse)) {
+        # Sign SmartGoldbergEmu.exe before building the installer so the embedded payload matches the zip binary.
+        Invoke-SignReleaseTarget `
+            -TargetPath $exePath `
+            -PfxPath $pfxToUse `
+            -HasExplicitPassword $hasSignPassword `
+            -ExplicitPassword $SignPassword
     }
-    $signArgs = @{
-        Configuration  = 'Release'
-        PfxPath        = $pfxToUse
-        Target         = @($exePath)
-        NonInteractive = $true
+
+    if (-not (Test-Path $installerProj)) {
+        throw "Missing installer project: $installerProj"
     }
-    if ($PSBoundParameters.ContainsKey('SignPassword')) {
-        $signArgs['Password'] = $SignPassword
+    Write-Host "Restoring SmartGoldbergEmu.Installer.csproj..."
+    & $msbuild $installerProj /t:Restore /p:Configuration=Release /p:Platform=x64 /m /v:m /nologo
+    if ($LASTEXITCODE -ne 0) { throw "MSBuild restore failed for SmartGoldbergEmu.Installer.csproj with exit code $LASTEXITCODE." }
+
+    Write-Host "Building SmartGoldbergEmu.Installer.csproj (Release|x64)..."
+    & $msbuild $installerProj /t:Rebuild /p:Configuration=Release /p:Platform=x64 /p:IncludeSourceRevisionInInformationalVersion=false /m /v:m /nologo
+    if ($LASTEXITCODE -ne 0) { throw "MSBuild failed for SmartGoldbergEmu.Installer.csproj with exit code $LASTEXITCODE." }
+}
+else {
+    if (-not (Test-Path $exePath)) {
+        throw "Missing $exePath. Build Release first or run without -SkipBuild."
     }
-    elseif ($pfxToUse -match '[\\/]\.github[\\/]certs[\\/]SmartGoldbergEmu-ci\.pfx$') {
-        $signArgs['Password'] = ''
+
+    if (-not [string]::IsNullOrWhiteSpace($pfxToUse)) {
+        $existingSig = Get-AuthenticodeSignature -FilePath $exePath
+        if (-not $existingSig.SignerCertificate) {
+            Invoke-SignReleaseTarget `
+                -TargetPath $exePath `
+                -PfxPath $pfxToUse `
+                -HasExplicitPassword $hasSignPassword `
+                -ExplicitPassword $SignPassword
+        }
+        else {
+            Write-Host "Release exe already Authenticode-signed ($($existingSig.SignerCertificate.Subject)); keeping existing signature so embedded installer payload matches."
+        }
     }
-    Write-Host "Authenticode signing Release exe ($pfxToUse)..."
-    & $signScript @signArgs
-    if ($LASTEXITCODE -ne 0) { throw 'sign-release.ps1 failed.' }
+}
+
+if (-not (Test-Path $installerExePath)) {
+    throw "Missing $installerExePath. Build SmartGoldbergEmu.Installer (Release|x64) first or run without -SkipBuild."
 }
 
 $propsPath = Get-VersionPropsPath -RepoRoot $repoRoot
@@ -129,9 +194,21 @@ elseif ($versionProps) {
 else {
     [System.Reflection.AssemblyName]::GetAssemblyName($exePath).Version.ToString(3)
 }
-$distRoot = Join-Path $repoRoot 'dist'
+
+$distRoot = if (-not [string]::IsNullOrWhiteSpace($OutputDir)) {
+    if ([System.IO.Path]::IsPathRooted($OutputDir)) {
+        $OutputDir
+    }
+    else {
+        Join-Path $repoRoot $OutputDir
+    }
+}
+else {
+    Join-Path $repoRoot 'dist'
+}
 $stageRoot = Join-Path $distRoot $stageName
 $zipPath = Join-Path $distRoot "$stageName.zip"
+$setupExePath = Join-Path $distRoot "$stageName-Setup.exe"
 
 if (Test-Path $stageRoot) { Remove-Item -LiteralPath $stageRoot -Recurse -Force }
 New-Item -ItemType Directory -Path $stageRoot -Force | Out-Null
@@ -158,8 +235,22 @@ foreach ($path in $required) {
 if (Test-Path $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 Compress-Archive -LiteralPath $stageRoot -DestinationPath $zipPath -CompressionLevel Optimal
 
+Copy-Item -LiteralPath $installerExePath -Destination $setupExePath -Force
+if (-not [string]::IsNullOrWhiteSpace($pfxToUse)) {
+    Invoke-SignReleaseTarget `
+        -TargetPath $setupExePath `
+        -PfxPath $pfxToUse `
+        -Description 'SmartGoldbergEmu Setup' `
+        -HasExplicitPassword $hasSignPassword `
+        -ExplicitPassword $SignPassword
+}
+
+if (-not (Test-Path -LiteralPath $zipPath)) { throw "Package validation failed: missing $zipPath" }
+if (-not (Test-Path -LiteralPath $setupExePath)) { throw "Package validation failed: missing $setupExePath" }
+
 Write-Host ""
 Write-Host "Release package ready:"
-Write-Host "  Stage: $stageRoot"
-Write-Host "  Zip:   $zipPath"
-Write-Host "  Version: $version ($stageName)"
+Write-Host "  Stage:     $stageRoot"
+Write-Host "  Zip:       $zipPath"
+Write-Host "  Installer: $setupExePath"
+Write-Host "  Version:   $version ($stageName)"

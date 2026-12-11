@@ -113,6 +113,14 @@
       <DependentUpon>SettingsForm.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Forms\SettingsForm.WorkshopTab.partial.cs">
+      <DependentUpon>SettingsForm.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\SettingsForm.NetworkHubTab.partial.cs">
+      <DependentUpon>SettingsForm.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Forms\ProgressForm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -130,6 +138,20 @@
     </Compile>
     <Compile Include="Forms\GameSettingsForm.Designer.cs">
       <DependentUpon>GameSettingsForm.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Forms\GameSettingsForm.WorkshopMods.partial.cs">
+      <DependentUpon>GameSettingsForm.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\GameSettingsForm.NetworkLan.partial.cs">
+      <DependentUpon>GameSettingsForm.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\ModpackShareCodeDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\WorkshopBrowserForm.cs">
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\GameSearchForm.cs">
       <SubType>Form</SubType>
@@ -207,6 +229,8 @@
     <Compile Include="Models\SteamProductInfoModels.cs" />
     <Compile Include="Models\SteamStaticCdnPreferences.cs" />
     <Compile Include="Models\WindowState.cs" />
+    <Compile Include="Models\WorkshopModels.cs" />
+    <Compile Include="Models\NetworkModels.cs" />
     <Compile Include="Constants\SteamAppManifestAcfKeys.cs" />
     <Compile Include="Constants\SteamClientRegistryKeyPaths.cs" />
     <Compile Include="Constants\SteamClientRegistryValueNames.cs" />
@@ -224,6 +248,7 @@
     <Compile Include="Constants\SteamStaticCdnConstants.cs" />
     <Compile Include="Constants\SteamPicsKeyNames.cs" />
     <Compile Include="Constants\SteamCommonRedistributableConstants.cs" />
+    <Compile Include="Constants\WorkshopConstants.cs" />
     <Compile Include="Abstractions\ITaskReportService.cs" />
     <Compile Include="Abstractions\TaskReportDefaults.cs" />
     <Compile Include="Abstractions\IHttpService.cs" />
@@ -464,6 +489,12 @@
     <Compile Include="Services\GameSaveWriter.cs" />
     <Compile Include="Services\GameCredentialPersistenceService.cs" />
     <Compile Include="Services\LegacyImportService.cs" />
+    <Compile Include="Services\WorkshopSearchService.cs" />
+    <Compile Include="Services\SteamCmdService.cs" />
+    <Compile Include="Services\GameModStateService.cs" />
+    <Compile Include="Services\ParadoxModSyncService.cs" />
+    <Compile Include="Services\NetworkAdapterService.cs" />
+    <Compile Include="Services\ModpackSyncService.cs" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Forms\AboutForm.resx">

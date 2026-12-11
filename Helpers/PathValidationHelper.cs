@@ -150,6 +150,77 @@ namespace SmartGoldbergEmu.Helpers
             }
         }
 
+        // Allows trusted HTTPS GitHub release asset URLs or exact-origin Friend Hub launcher/download paths.
+        public static bool IsTrustedLauncherDownloadUrl(string url, string configuredFriendHubUrl)
+        {
+            if (IsTrustedGitHubReleaseDownloadUrl(url))
+                return true;
+
+            if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(configuredFriendHubUrl))
+                return false;
+
+            if (!TryParseHttpOrHttpsUri(configuredFriendHubUrl, prependHttpIfMissing: true, out Uri hubUri))
+                return false;
+
+            if (!TryParseHttpOrHttpsUri(url, prependHttpIfMissing: false, out Uri downloadUri))
+                return false;
+
+            if (!string.IsNullOrEmpty(downloadUri.UserInfo))
+                return false;
+
+            if (!string.Equals(downloadUri.Scheme, hubUri.Scheme, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (!string.Equals(downloadUri.Host, hubUri.Host, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (downloadUri.Port != hubUri.Port)
+                return false;
+
+            string path = downloadUri.AbsolutePath ?? string.Empty;
+            return path.StartsWith("/api/launcher/", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith("/api/downloads/", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool TryParseHttpOrHttpsUri(string rawUrl, bool prependHttpIfMissing, out Uri uri)
+        {
+            uri = null;
+            if (string.IsNullOrWhiteSpace(rawUrl))
+                return false;
+
+            string trimmed = rawUrl.Trim();
+            if (trimmed.IndexOf("://", StringComparison.Ordinal) >= 0)
+            {
+                if (!trimmed.StartsWith(ApplicationConstants.HttpUriSchemePrefix, StringComparison.OrdinalIgnoreCase)
+                    && !trimmed.StartsWith(ApplicationConstants.HttpsUriSchemePrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                if (!prependHttpIfMissing)
+                    return false;
+
+                trimmed = ApplicationConstants.HttpUriSchemePrefix + trimmed;
+            }
+
+            if (!Uri.TryCreate(trimmed, UriKind.Absolute, out Uri parsed))
+                return false;
+
+            if (!string.Equals(parsed.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(parsed.Host))
+                return false;
+
+            uri = parsed;
+            return true;
+        }
+
         public static string SanitizeFileName(string fileName)
         {
             if (string.IsNullOrWhiteSpace(fileName))

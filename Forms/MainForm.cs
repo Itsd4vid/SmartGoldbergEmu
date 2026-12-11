@@ -51,6 +51,8 @@ namespace SmartGoldbergEmu.Forms
         private Timer _gameListRefreshTimer;
         private const int GameListRefreshDebounceMs = 80;
         private bool _gameListRefreshFullTiles;
+        private Timer _launcherAutoUpdateTimer;
+        private const int LauncherAutoUpdateIntervalMs = 30 * 60 * 1000;
         // Dispose Steam/theme/image singletons before allowing Close so the process does not linger after the UI is gone.
         private bool _closeDisposeStarted;
         private bool _closeAfterDisposeReady;
@@ -259,6 +261,14 @@ namespace SmartGoldbergEmu.Forms
                 _gameListRefreshTimer.Tick -= GameListRefreshTimer_Tick;
                 _gameListRefreshTimer.Dispose();
                 _gameListRefreshTimer = null;
+            }
+
+            if (_launcherAutoUpdateTimer != null)
+            {
+                _launcherAutoUpdateTimer.Stop();
+                _launcherAutoUpdateTimer.Tick -= LauncherAutoUpdateTimer_Tick;
+                _launcherAutoUpdateTimer.Dispose();
+                _launcherAutoUpdateTimer = null;
             }
 
             StopWaitingMosaicAnimation(disposeDisplayFrames: true);
@@ -3796,6 +3806,26 @@ namespace SmartGoldbergEmu.Forms
                 _uriFileWatcherHelper = new UriFileWatcherHelper(this, LaunchGameByAppId);
                 _uriFileWatcherHelper.Setup();
             }
+
+            if (!DesignTimeHelper.IsDesignTime
+                && !IsDisposed
+                && !Disposing
+                && !FormLifetimeToken.IsCancellationRequested
+                && _launcherAutoUpdateTimer == null)
+            {
+                _launcherAutoUpdateTimer = new Timer { Interval = LauncherAutoUpdateIntervalMs };
+                _launcherAutoUpdateTimer.Tick += LauncherAutoUpdateTimer_Tick;
+                _launcherAutoUpdateTimer.Start();
+            }
+        }
+
+        private void LauncherAutoUpdateTimer_Tick(object sender, EventArgs e)
+        {
+            if (IsDisposed || Disposing || FormLifetimeToken.IsCancellationRequested)
+                return;
+
+            _ = LauncherUpdateService.CheckForUpdatesSilentlyInBackgroundAsync(Program.LogService, this)
+                .ForgetFaults(Program.LogService, nameof(LauncherAutoUpdateTimer_Tick));
         }
 
         private void MainForm_FormClosing(object sender, FormClosingEventArgs e)

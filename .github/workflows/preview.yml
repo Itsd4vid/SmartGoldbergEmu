@@ -68,6 +68,7 @@ jobs:
           cache-dependency-path: |
             Tests/Tests.csproj
             SmartGoldbergEmu.LauncherUpdate/SmartGoldbergEmu.LauncherUpdate.csproj
+            SmartGoldbergEmu.Installer/SmartGoldbergEmu.Installer.csproj
 
       - name: Build preview
         shell: pwsh
@@ -80,6 +81,7 @@ jobs:
             "/p:VersionBuild=$versionBuild"
           )
           & $msbuild SmartGoldbergEmu.csproj /t:Rebuild /p:Configuration=Release /p:Platform=x64 @versionArgs /m /v:m /nologo
+          if ($LASTEXITCODE -ne 0) { throw "SmartGoldbergEmu preview build failed with exit code $LASTEXITCODE." }
           $product = [System.Diagnostics.FileVersionInfo]::GetVersionInfo('bin\Release\SmartGoldbergEmu.exe').ProductVersion.Trim()
           Write-Host "Built ProductVersion: $product"
           if ($product -notmatch '-preview') { throw "MSBuild ProductVersion missing -preview: $product" }
@@ -95,15 +97,37 @@ jobs:
         run: |
           & ./.github/scripts/export-ci-codesign-cert.ps1
 
-      - name: Package preview zip
+      - name: Sign preview binary
+        shell: pwsh
+        run: |
+          & ./.github/scripts/sign-release.ps1 -Configuration Release -PfxPath .github\certs\SmartGoldbergEmu-ci.pfx -Password '' -Target bin\Release\SmartGoldbergEmu.exe -NonInteractive
+
+      - name: Build preview installer
+        shell: pwsh
+        run: |
+          $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+          if (-not $msbuild) { throw 'MSBuild not found.' }
+          $versionBuild = '${{ github.run_number }}'
+          $versionArgs = @(
+            '/p:VersionSuffix=-preview'
+            "/p:VersionBuild=$versionBuild"
+            '/p:IncludeSourceRevisionInInformationalVersion=false'
+          )
+          & $msbuild SmartGoldbergEmu.Installer\SmartGoldbergEmu.Installer.csproj /t:Restore /p:Configuration=Release /p:Platform=x64 /m /v:m /nologo
+          if ($LASTEXITCODE -ne 0) { throw "Installer restore failed with exit code $LASTEXITCODE." }
+          & $msbuild SmartGoldbergEmu.Installer\SmartGoldbergEmu.Installer.csproj /t:Rebuild /p:Configuration=Release /p:Platform=x64 @versionArgs /m /v:m /nologo
+          if ($LASTEXITCODE -ne 0) { throw "Installer preview build failed with exit code $LASTEXITCODE." }
+
+      - name: Package preview artifacts
         shell: pwsh
         run: |
           & ./.github/scripts/package-release.ps1 -SkipBuild -PackageBaseName '${{ needs.prepare.outputs.package_base_name }}' -RequirePreviewPackageName
 
-      - name: Verify Authenticode signature
+      - name: Verify Authenticode signatures
         shell: pwsh
         run: |
-          & ./.github/scripts/verify-release-signature.ps1
+          & ./.github/scripts/verify-release-signature.ps1 -ExePath 'bin\Release\SmartGoldbergEmu.exe'
+          & ./.github/scripts/verify-release-signature.ps1 -ExePath 'dist\${{ needs.prepare.outputs.package_base_name }}-Setup.exe'
 
       - name: Verify build version
         shell: pwsh
@@ -120,11 +144,17 @@ jobs:
           if (-not (Test-ProductVersionMatchesRelease -ProductVersion $product -ReleaseVersion $env:EXPECTED_FULL)) {
             throw "ProductVersion '$product' != v$($env:EXPECTED_FULL)"
           }
+          $setupExe = 'dist\${{ needs.prepare.outputs.package_base_name }}-Setup.exe'
+          if (-not (Test-Path -LiteralPath $setupExe)) { throw "Missing setup installer: $setupExe" }
+          $setupAsm = [System.Reflection.AssemblyName]::GetAssemblyName($setupExe).Version.ToString(3)
+          if ($setupAsm -ne $env:EXPECTED_ASSEMBLY) { throw "Setup Assembly $setupAsm != $env:EXPECTED_ASSEMBLY" }
 
       - uses: actions/upload-artifact@v7
         with:
-          name: release-zip
-          path: dist/${{ needs.prepare.outputs.package_base_name }}.zip
+          name: release-assets
+          path: |
+            dist/${{ needs.prepare.outputs.package_base_name }}-Setup.exe
+            dist/${{ needs.prepare.outputs.package_base_name }}.zip
 
   publish:
     runs-on: ubuntu-latest
@@ -138,21 +168,26 @@ jobs:
 
       - uses: actions/download-artifact@v7
         with:
-          name: release-zip
+          name: release-assets
           path: dist
 
       - name: Push tag
         shell: pwsh
         run: |
-          git config user.name "delabarra"
+          $ErrorActionPreference = 'Stop'
+          git config user.name "Itsd4vid"
           git config user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
           $tag = '${{ needs.prepare.outputs.tag }}'
           if ('${{ needs.prepare.outputs.skip_bump }}' -eq 'true') {
             git tag -fa $tag -m "Release $tag (re-run)"
+            if ($LASTEXITCODE -ne 0) { throw "git tag -fa $tag failed with exit code $LASTEXITCODE." }
             git push origin $tag --force
+            if ($LASTEXITCODE -ne 0) { throw "git push --force $tag failed with exit code $LASTEXITCODE." }
           } else {
             git tag -a $tag -m "Release $tag"
+            if ($LASTEXITCODE -ne 0) { throw "git tag -a $tag failed with exit code $LASTEXITCODE." }
             git push origin $tag
+            if ($LASTEXITCODE -ne 0) { throw "git push $tag failed with exit code $LASTEXITCODE." }
           }
 
       - name: Format release notes
@@ -167,7 +202,9 @@ jobs:
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
           name: ${{ needs.prepare.outputs.tag }}
-          files: dist/${{ needs.prepare.outputs.package_base_name }}.zip
+          files: |
+            dist/${{ needs.prepare.outputs.package_base_name }}-Setup.exe
+            dist/${{ needs.prepare.outputs.package_base_name }}.zip
           body: ${{ steps.notes.outputs.body }}
           generate_release_notes: false
           prerelease: true

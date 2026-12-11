@@ -45,6 +45,8 @@ namespace SmartGoldbergEmu.Forms
         private GameSettingsSnapshot _initialSettingsSnapshot;
         private string _initialDlcList = string.Empty;
         private string _achievementsRawJson = string.Empty;
+        private bool _achievementsPreviewPendingLoad;
+        private bool _modsTabPendingLoad;
 
         private bool _isLoading = false;
         // Last launch mode accepted into _gameConfig (used to restore the combo after ColdClient cancel).
@@ -125,6 +127,8 @@ namespace SmartGoldbergEmu.Forms
             InitializeLaunchModeDropdown();
             WireAchievementsPreviewListEvents();
             WireModsSummaryListEvents();
+            EnsureWorkshopModsTabControls();
+            EnsureCustomBroadcastNetworkHelper();
             WireInventoryListEvents();
 
             Text = isEditMode
@@ -225,6 +229,13 @@ namespace SmartGoldbergEmu.Forms
         private void TabControl_SelectedIndexChanged(object sender, EventArgs e)
         {
             AdjustWindowHeightForCurrentTab();
+            if (!_isLoading && tabControl != null)
+            {
+                if (tabControl.SelectedTab == tabStatsAchievements)
+                    EnsureAchievementsPreviewLoaded();
+                else if (tabControl.SelectedTab == tabMods)
+                    EnsureModsTabLoaded();
+            }
         }
 
         private void ThemedTabSelector_StripHeightChanged(object sender, EventArgs e)
@@ -412,7 +423,10 @@ namespace SmartGoldbergEmu.Forms
                 SetSubscribedGroupLines(lstSubscribedGroupsClans, sidecars.SubscribedGroupsClans);
                 SetTextBoxText(txtCustomBroadcasts, sidecars.CustomBroadcasts);
 
-                ReloadAchievementsPreviewFromDisk();
+                _achievementsRawJson = sidecars.AchievementsJson ?? string.Empty;
+                _achievementsPreviewPendingLoad = true;
+                if (tabControl != null && tabControl.SelectedTab == tabStatsAchievements)
+                    EnsureAchievementsPreviewLoaded();
 
                 _customStatsRawJson = sidecars.CustomStatsJson ?? string.Empty;
                 if (lblCustomStatsDisplay != null)
@@ -424,7 +438,9 @@ namespace SmartGoldbergEmu.Forms
                 ApplyItemsJsonToInventoryUi(sidecars.ItemsJson ?? "{}");
             }
 
-            RefreshModsSummaryList();
+            _modsTabPendingLoad = true;
+            if (tabControl != null && tabControl.SelectedTab == tabMods)
+                EnsureModsTabLoaded();
             _editSidecarsApplied = true;
         }
 
@@ -437,7 +453,9 @@ namespace SmartGoldbergEmu.Forms
             {
                 _achievementsRawJson = _addBundle.AchievementsPreviewJson;
                 _addBundle.AchievementsPreviewJson = null;
-                RefreshAchievementsPreview();
+                _achievementsPreviewPendingLoad = true;
+                if (tabControl != null && tabControl.SelectedTab == tabStatsAchievements)
+                    EnsureAchievementsPreviewLoaded();
             }
 
             if (_addBundle.FormDefaults != null)
@@ -1246,11 +1264,26 @@ namespace SmartGoldbergEmu.Forms
             }
         }
 
+        private void TabStatsAchievements_Enter(object sender, EventArgs e)
+        {
+            EnsureAchievementsPreviewLoaded();
+        }
+
+        private void EnsureAchievementsPreviewLoaded()
+        {
+            if (!_achievementsPreviewPendingLoad)
+                return;
+
+            _achievementsPreviewPendingLoad = false;
+            RefreshAchievementsPreview();
+        }
+
         private void ReloadAchievementsPreviewFromDisk()
         {
             if (!HasCurrentGameWithValidAppId())
                 return;
 
+            _achievementsPreviewPendingLoad = false;
             _achievementsRawJson = ServiceLocator.GoldbergFilesService.LoadAchievements(_gameConfig.AppId) ?? string.Empty;
             RefreshAchievementsPreview();
         }
@@ -1295,6 +1328,7 @@ namespace SmartGoldbergEmu.Forms
                 _themedTabSelector = null;
             }
             CancelModsListResolve();
+            CancelModpackSync();
             StopAndDisposeRestoreMessageHideTimer();
             StopAndDisposeAchievementsFilterDebounceTimer();
             // Designer ImageList.Dispose owns remaining Depth32Bit originals.
@@ -1488,6 +1522,8 @@ namespace SmartGoldbergEmu.Forms
                 cmbLaunchMode.SelectedIndexChanged += CmbLaunchMode_SelectedIndexChanged;
             }
 
+            if (tabStatsAchievements != null)
+                tabStatsAchievements.Enter += TabStatsAchievements_Enter;
             if (tabMods != null)
                 tabMods.Enter += TabMods_Enter;
             if (btnReloadInventoryFromDisk != null)
@@ -1565,6 +1601,7 @@ namespace SmartGoldbergEmu.Forms
 
         private void RefreshAchievementsPreview()
         {
+            _achievementsPreviewPendingLoad = false;
             if (lstAchievementsPreview == null || imgAchievementsPreview == null)
                 return;
 
@@ -1628,6 +1665,11 @@ namespace SmartGoldbergEmu.Forms
             _achievementsFilterDebounceTimer?.Stop();
             if (IsDisposed || Disposing)
                 return;
+            if (_achievementsPreviewPendingLoad)
+            {
+                EnsureAchievementsPreviewLoaded();
+                return;
+            }
             RebuildAchievementsPreviewItems();
         }
 
@@ -2095,6 +2137,24 @@ namespace SmartGoldbergEmu.Forms
             {
                 pnlModsToolbar.BackColor = colors.ControlBackground;
                 pnlModsToolbar.ForeColor = colors.ControlForeground;
+            }
+
+            if (pnlWorkshopModsToolbar != null)
+            {
+                pnlWorkshopModsToolbar.BackColor = colors.ControlBackground;
+                pnlWorkshopModsToolbar.ForeColor = colors.ControlForeground;
+            }
+
+            if (pnlModpackSyncToolbar != null)
+            {
+                pnlModpackSyncToolbar.BackColor = colors.ControlBackground;
+                pnlModpackSyncToolbar.ForeColor = colors.ControlForeground;
+            }
+
+            if (lblParadoxSyncStatus != null)
+            {
+                lblParadoxSyncStatus.BackColor = colors.ControlBackground;
+                lblParadoxSyncStatus.ForeColor = colors.Foreground;
             }
         }
 
@@ -3321,9 +3381,16 @@ namespace SmartGoldbergEmu.Forms
             lstModsSummary.ColumnWidthChanging += LstModsSummary_ColumnWidthChanging;
         }
 
+        private void EnsureModsTabLoaded()
+        {
+            _modsTabPendingLoad = false;
+            RefreshModsSummaryList();
+        }
+
         private void TabMods_Enter(object sender, EventArgs e)
         {
-            RefreshModsSummaryList();
+            if (_modsTabPendingLoad)
+                EnsureModsTabLoaded();
         }
 
         private void lstModsSummary_Resize(object sender, EventArgs e)
@@ -3498,10 +3565,15 @@ namespace SmartGoldbergEmu.Forms
 
         private void RefreshModsSummaryList()
         {
+            _modsTabPendingLoad = false;
             if (lstModsSummary == null || !HasCurrentGameWithValidAppId())
                 return;
 
             CancelModsListResolve();
+            CancelModpackSync();
+
+            if (TryRefreshWorkshopManagedModsList())
+                return;
 
             var rows = ServiceLocator.GoldbergFilesService.LoadModsSummaryRows(_gameConfig.AppId, ModsListSkippedExtensions, ModsListNoIdDisplay);
 
@@ -3957,7 +4029,9 @@ namespace SmartGoldbergEmu.Forms
             {
                 var service = ServiceLocator.GoldbergFilesService;
 
-                RefreshModsSummaryList();
+                _modsTabPendingLoad = true;
+                if (forceFromDisk || (tabControl != null && tabControl.SelectedTab == tabMods))
+                    EnsureModsTabLoaded();
 
                 LoadGoldbergTextIntoListBox(lstSubscribedGroups, service.LoadSubscribedGroups);
 
@@ -3965,7 +4039,10 @@ namespace SmartGoldbergEmu.Forms
 
                 LoadGoldbergTextIntoTextBox(txtCustomBroadcasts, service.LoadCustomBroadcasts);
 
-                ReloadAchievementsPreviewFromDisk();
+                _achievementsRawJson = service.LoadAchievements(_gameConfig.AppId) ?? string.Empty;
+                _achievementsPreviewPendingLoad = true;
+                if (forceFromDisk || (tabControl != null && tabControl.SelectedTab == tabStatsAchievements))
+                    EnsureAchievementsPreviewLoaded();
 
                 LoadInventoryEditorFromDisk();
             }

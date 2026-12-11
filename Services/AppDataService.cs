@@ -279,6 +279,59 @@ namespace SmartGoldbergEmu.Services
                 settings.IsFirstRun = isFirstRun;
             else
                 settings.IsFirstRun = true;
+
+            var workshopEnabledStr = _iniService.GetValue(
+                iniFile,
+                ApplicationConstants.SettingSectionApplication,
+                ApplicationConstants.SettingKeyWorkshopModManagerEnabled);
+            if (bool.TryParse(workshopEnabledStr, out bool workshopEnabled))
+                settings.WorkshopModManagerEnabled = workshopEnabled;
+            else
+                settings.WorkshopModManagerEnabled = false;
+
+            var paradoxAutoSyncStr = _iniService.GetValue(
+                iniFile,
+                ApplicationConstants.SettingSectionApplication,
+                ApplicationConstants.SettingKeyParadoxModAutoSyncEnabled);
+            if (bool.TryParse(paradoxAutoSyncStr, out bool paradoxAutoSync))
+                settings.ParadoxModAutoSyncEnabled = paradoxAutoSync;
+            else
+                settings.ParadoxModAutoSyncEnabled = true;
+
+            var workshopUsername = _iniService.GetValue(
+                iniFile,
+                ApplicationConstants.SettingSectionApplication,
+                ApplicationConstants.SettingKeyWorkshopSteamCmdUsername);
+            settings.WorkshopSteamCmdUsername = string.IsNullOrWhiteSpace(workshopUsername)
+                ? string.Empty
+                : workshopUsername.Trim();
+
+            settings.LanSelectedNetworks = ParseCommaSeparatedTrimmedList(
+                _iniService.GetValue(
+                    iniFile,
+                    ApplicationConstants.SettingSectionApplication,
+                    ApplicationConstants.SettingKeyLanSelectedNetworks));
+            settings.LanExtraBroadcastIps = ParseCommaSeparatedTrimmedList(
+                _iniService.GetValue(
+                    iniFile,
+                    ApplicationConstants.SettingSectionApplication,
+                    ApplicationConstants.SettingKeyLanExtraBroadcastIps));
+
+            var friendHubUrl = _iniService.GetValue(
+                iniFile,
+                ApplicationConstants.SettingSectionApplication,
+                ApplicationConstants.SettingKeyFriendHubUrl);
+            settings.FriendHubUrl = string.IsNullOrWhiteSpace(friendHubUrl)
+                ? string.Empty
+                : friendHubUrl.Trim();
+
+            var friendHubAdminToken = _iniService.GetValue(
+                iniFile,
+                ApplicationConstants.SettingSectionApplication,
+                ApplicationConstants.SettingKeyFriendHubAdminToken);
+            settings.FriendHubAdminToken = string.IsNullOrWhiteSpace(friendHubAdminToken)
+                ? string.Empty
+                : friendHubAdminToken.Trim();
         }
 
         private void ApplyUiSettings(ApplicationSettings settings)
@@ -576,6 +629,47 @@ namespace SmartGoldbergEmu.Services
                     ApplicationConstants.SettingSectionApplication,
                     ApplicationConstants.SettingKeyLanSeenPeers,
                     FormatLanSeenPeers(settings.LanSeenPeers));
+                _iniService.SetValue(
+                    iniFile,
+                    ApplicationConstants.SettingSectionApplication,
+                    ApplicationConstants.SettingKeyWorkshopModManagerEnabled,
+                    settings.WorkshopModManagerEnabled.ToString().ToLowerInvariant());
+                _iniService.SetValue(
+                    iniFile,
+                    ApplicationConstants.SettingSectionApplication,
+                    ApplicationConstants.SettingKeyParadoxModAutoSyncEnabled,
+                    settings.ParadoxModAutoSyncEnabled.ToString().ToLowerInvariant());
+                _iniService.SetValue(
+                    iniFile,
+                    ApplicationConstants.SettingSectionApplication,
+                    ApplicationConstants.SettingKeyWorkshopSteamCmdUsername,
+                    string.IsNullOrWhiteSpace(settings.WorkshopSteamCmdUsername)
+                        ? string.Empty
+                        : settings.WorkshopSteamCmdUsername.Trim());
+                _iniService.SetValue(
+                    iniFile,
+                    ApplicationConstants.SettingSectionApplication,
+                    ApplicationConstants.SettingKeyLanSelectedNetworks,
+                    FormatCommaSeparatedTrimmedList(settings.LanSelectedNetworks));
+                _iniService.SetValue(
+                    iniFile,
+                    ApplicationConstants.SettingSectionApplication,
+                    ApplicationConstants.SettingKeyLanExtraBroadcastIps,
+                    FormatCommaSeparatedTrimmedList(settings.LanExtraBroadcastIps));
+                _iniService.SetValue(
+                    iniFile,
+                    ApplicationConstants.SettingSectionApplication,
+                    ApplicationConstants.SettingKeyFriendHubUrl,
+                    string.IsNullOrWhiteSpace(settings.FriendHubUrl)
+                        ? string.Empty
+                        : settings.FriendHubUrl.Trim());
+                _iniService.SetValue(
+                    iniFile,
+                    ApplicationConstants.SettingSectionApplication,
+                    ApplicationConstants.SettingKeyFriendHubAdminToken,
+                    string.IsNullOrWhiteSpace(settings.FriendHubAdminToken)
+                        ? string.Empty
+                        : settings.FriendHubAdminToken.Trim());
 
                 StripUiSettingsFromConfig(iniFile);
                 _iniService.WriteFile(iniFile, _configFilePath);
@@ -1803,6 +1897,130 @@ ip_country=US
             }
 
             return true;
+        }
+
+        public bool GetWorkshopModManagerEnabled()
+        {
+            return GetAppSetting(s => s.WorkshopModManagerEnabled);
+        }
+
+        public ValidationResult SetWorkshopModManagerEnabled(bool enabled)
+        {
+            return SetAppSetting(
+                s => { s.WorkshopModManagerEnabled = enabled; },
+                "Failed to set Workshop Mod Manager enabled state");
+        }
+
+        public bool GetParadoxModAutoSyncEnabled()
+        {
+            return GetAppSetting(s => s.ParadoxModAutoSyncEnabled);
+        }
+
+        public ValidationResult SetParadoxModAutoSyncEnabled(bool enabled)
+        {
+            return SetAppSetting(
+                s => { s.ParadoxModAutoSyncEnabled = enabled; },
+                "Failed to set Paradox mod auto-sync state");
+        }
+
+        public string GetWorkshopSteamCmdUsername()
+        {
+            return GetAppStringSetting(s => s.WorkshopSteamCmdUsername, string.Empty);
+        }
+
+        public ValidationResult SetWorkshopSteamCmdUsername(string username)
+        {
+            string trimmed = string.IsNullOrWhiteSpace(username) ? string.Empty : username.Trim();
+            return SetAppSetting(
+                s => { s.WorkshopSteamCmdUsername = trimmed; },
+                "Failed to set Workshop SteamCMD username");
+        }
+
+        public string GetFriendHubUrl()
+        {
+            return GetAppStringSetting(s => s.FriendHubUrl, string.Empty);
+        }
+
+        public ValidationResult SetFriendHubUrl(string url)
+        {
+            string trimmed = string.IsNullOrWhiteSpace(url) ? string.Empty : url.Trim();
+            return SetAppSetting(
+                s => { s.FriendHubUrl = trimmed; },
+                "Failed to set Friend Hub URL");
+        }
+
+        public string GetFriendHubAdminToken()
+        {
+            return GetAppStringSetting(s => s.FriendHubAdminToken, string.Empty);
+        }
+
+        public ValidationResult SetFriendHubAdminToken(string token)
+        {
+            string trimmed = string.IsNullOrWhiteSpace(token) ? string.Empty : token.Trim();
+            return SetAppSetting(
+                s => { s.FriendHubAdminToken = trimmed; },
+                "Failed to set Friend Hub admin token");
+        }
+
+        public List<string> GetLanSelectedNetworks()
+        {
+            List<string> raw = GetAppSetting(s => s.LanSelectedNetworks);
+            return NormalizeCommaSeparatedList(raw);
+        }
+
+        public ValidationResult SetLanSelectedNetworks(IEnumerable<string> networks)
+        {
+            List<string> normalized = NormalizeCommaSeparatedList(networks);
+            return SetAppSetting(
+                s => { s.LanSelectedNetworks = normalized; },
+                "Failed to set selected LAN networks");
+        }
+
+        public List<string> GetLanExtraBroadcastIps()
+        {
+            List<string> raw = GetAppSetting(s => s.LanExtraBroadcastIps);
+            return NormalizeCommaSeparatedList(raw);
+        }
+
+        public ValidationResult SetLanExtraBroadcastIps(IEnumerable<string> broadcastIps)
+        {
+            List<string> normalized = NormalizeCommaSeparatedList(broadcastIps);
+            return SetAppSetting(
+                s => { s.LanExtraBroadcastIps = normalized; },
+                "Failed to set extra LAN broadcast IPs");
+        }
+
+        private static List<string> ParseCommaSeparatedTrimmedList(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                return new List<string>();
+
+            return NormalizeCommaSeparatedList(value.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
+        }
+
+        private static string FormatCommaSeparatedTrimmedList(IEnumerable<string> items)
+        {
+            List<string> normalized = NormalizeCommaSeparatedList(items);
+            return normalized.Count == 0 ? string.Empty : string.Join(",", normalized);
+        }
+
+        private static List<string> NormalizeCommaSeparatedList(IEnumerable<string> items)
+        {
+            var list = new List<string>();
+            if (items == null)
+                return list;
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string raw in items)
+            {
+                if (string.IsNullOrWhiteSpace(raw))
+                    continue;
+                string trimmed = raw.Trim();
+                if (seen.Add(trimmed))
+                    list.Add(trimmed);
+            }
+
+            return list;
         }
 
     }

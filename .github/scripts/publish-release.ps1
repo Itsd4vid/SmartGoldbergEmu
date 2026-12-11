@@ -109,7 +109,7 @@ function Test-RemoteGitHubReleaseExists {
 function Get-GitHubRepoFromOrigin {
     if (-not [string]::IsNullOrWhiteSpace($Repo)) {
         if ($Repo -match '^[\w.-]+/[\w.-]+$') { return $Repo.Trim() }
-        throw "Invalid -Repo '$Repo'. Use owner/name (e.g. delabarra/SmartGoldbergEmu)."
+        throw "Invalid -Repo '$Repo'. Use owner/name (e.g. Itsd4vid/SmartGoldbergEmu)."
     }
     Assert-GitAvailable
     $url = git -C $repoRoot remote get-url origin 2>$null
@@ -287,10 +287,10 @@ Write-Host ""
 if ($WhatIf) {
     Invoke-WhatIfStep 'Run check-rules.ps1 (unless -SkipRules)'
     Invoke-WhatIfStep 'Run unit tests (if Tests project exists, unless -SkipTests)'
-    Invoke-WhatIfStep 'Run package-release.ps1 (build, sign if PFX present, zip)'
+    Invoke-WhatIfStep 'Run package-release.ps1 (build, sign if PFX present, zip + Setup.exe)'
     Invoke-WhatIfStep "Validate exe version matches $releaseVersion / v$releaseVersion"
     Invoke-WhatIfStep 'git push origin main'
-    Invoke-WhatIfStep "gh release create $tag dist\SmartGoldbergEmu-$releaseVersion.zip (creates Release + tag)"
+    Invoke-WhatIfStep "gh release create $tag dist\SmartGoldbergEmu-$releaseVersion-Setup.exe dist\SmartGoldbergEmu-$releaseVersion.zip (creates Release + tag)"
     exit 0
 }
 
@@ -353,7 +353,7 @@ if (-not $SkipTests -and (Test-Path $testsProject)) {
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $testOut = @(dotnet test $testsProject -c Release -v minimal 2>&1)
+        $testOut = @(dotnet test $testsProject -c Release -p:Platform=x64 -v minimal 2>&1)
         if ($LASTEXITCODE -ne 0) {
             $lines = Get-CommandOutputLines -Output $testOut
             Stop-Publish -Title 'Publish failed: unit tests' `
@@ -396,17 +396,24 @@ catch {
 }
 
 $zipPath = Join-Path $repoRoot "dist\$($built.ZipBaseName).zip"
+$setupExePath = Join-Path $repoRoot "dist\$($built.ZipBaseName)-Setup.exe"
 if (-not (Test-Path $zipPath)) {
     Stop-Publish -Title 'Publish failed: missing release zip' `
         -Reason "Expected file was not created: $zipPath" `
         -Actions @('Re-run:  powershell -File .github\scripts\package-release.ps1')
 }
+if (-not (Test-Path $setupExePath)) {
+    Stop-Publish -Title 'Publish failed: missing setup installer' `
+        -Reason "Expected file was not created: $setupExePath" `
+        -Actions @('Re-run:  powershell -File .github\scripts\package-release.ps1')
+}
 
 Write-Host ''
 Write-Host 'Package validated:' -ForegroundColor Green
-Write-Host "  Assembly : $($built.AssemblyVersion)"
-Write-Host "  Product  : $($built.ProductVersion)"
-Write-Host "  Zip      : $zipPath"
+Write-Host "  Assembly  : $($built.AssemblyVersion)"
+Write-Host "  Product   : $($built.ProductVersion)"
+Write-Host "  Installer : $setupExePath"
+Write-Host "  Zip       : $zipPath"
 Write-Host ''
 Write-Host "GitHub repo: $ghRepo" -ForegroundColor Cyan
 
@@ -418,9 +425,9 @@ Invoke-GitOrStop -StepTitle 'git push origin main' -Arguments @('push', 'origin'
     'Then run publish-release.ps1 again'
 )
 
-Write-Host "Creating GitHub Release $tag with zip asset..." -ForegroundColor Cyan
+Write-Host "Creating GitHub Release $tag with Setup.exe and zip assets..." -ForegroundColor Cyan
 $releaseArgs = @(
-    'release', 'create', $tag, $zipPath,
+    'release', 'create', $tag, $setupExePath, $zipPath,
     '--repo', $ghRepo,
     '--title', $tag,
     '--notes', "Release $tag"

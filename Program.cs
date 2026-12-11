@@ -119,6 +119,8 @@ namespace SmartGoldbergEmu
                 if (!EmulatorUpdateService.GoldbergFilesCheckSync())
                     EmulatorUpdateService.CheckForUpdatesWithUISync(BootstrapService.LogService, isStartup: true);
 
+                TryBootstrapSteamCmdAtStartup(BootstrapService.LogService);
+
                 // A modal loop or DoEvents before Application.Run (startup Goldberg download, update prompts) leaves a plain
                 // SynchronizationContext that WinForms does not replace; MainForm awaits would then resume on the thread pool.
                 if (!(SynchronizationContext.Current is WindowsFormsSynchronizationContext))
@@ -202,6 +204,94 @@ namespace SmartGoldbergEmu
             catch (Exception ex)
             {
                 BootstrapService.LogService?.LogWarning($"Orphaned launch session cleanup skipped: {ex.Message}");
+            }
+        }
+
+        private static void TryBootstrapSteamCmdAtStartup(ILogService logger)
+        {
+            try
+            {
+                if (!ServiceLocator.AppDataService.GetWorkshopModManagerEnabled())
+                    return;
+
+                var steamCmdService = ServiceLocator.SteamCmdService;
+                if (steamCmdService.IsSteamCmdInstalled())
+                    return;
+
+                logger?.LogMessage("Workshop Mod Manager is enabled and SteamCMD is not yet installed; starting setup...");
+                using (var progressForm = new ProgressForm())
+                using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ServiceLocator.ApplicationLifetimeToken))
+                {
+                    progressForm.Text = "Workshop SteamCMD Setup";
+                    progressForm.Reset();
+                    progressForm.UpdateProgress("Downloading SteamCMD...", 10);
+                    progressForm.Show();
+
+                    int stepProgress = 15;
+                    var progress = new Progress<string>(status =>
+                    {
+                        if (string.IsNullOrWhiteSpace(status))
+                            return;
+                        stepProgress = Math.Min(92, stepProgress + 12);
+                        progressForm.UpdateProgress(status, stepProgress);
+                    });
+
+                    Task<bool> installTask = Task.Run(
+                        () => steamCmdService.EnsureSteamCmdInstalledAsync(progress, cts.Token),
+                        cts.Token);
+
+                    while (!installTask.IsCompleted)
+                    {
+                        if (progressForm.IsCancelled && !cts.IsCancellationRequested)
+                            cts.Cancel();
+                        Application.DoEvents();
+                        Thread.Sleep(15);
+                    }
+
+                    try
+                    {
+                        bool installed = installTask.GetAwaiter().GetResult();
+                        if (installed)
+                        {
+                            logger?.LogMessage("SteamCMD bootstrap complete.");
+                            progressForm.ShowSuccessAndClose("SteamCMD is ready.");
+                            int waitClose = 0;
+                            while (!progressForm.IsDisposed && progressForm.Visible && waitClose < 1600)
+                            {
+                                Application.DoEvents();
+                                Thread.Sleep(15);
+                                waitClose += 15;
+                            }
+                        }
+                        else
+                        {
+                            logger?.LogWarning("SteamCMD bootstrap did not complete.");
+                            progressForm.ShowCancellationAndClose("SteamCMD setup did not complete.");
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        logger?.LogMessage("SteamCMD startup setup cancelled by user.");
+                        progressForm.ShowCancellationAndClose("SteamCMD setup cancelled.");
+                    }
+                    catch (Exception ex)
+                    {
+                        logger?.LogWarning("SteamCMD startup setup failed: " + ex.Message);
+                        try { progressForm.Close(); } catch { }
+                        FormMessageBoxHelper.ShowIfAlive(
+                            null,
+                            "SteamCMD setup could not be completed during startup:\n\n"
+                            + ex.Message
+                            + "\n\nYou can retry anytime in Settings → Workshop.",
+                            "SteamCMD Setup",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                logger?.LogWarning("SteamCMD startup bootstrap check failed: " + ex.Message);
             }
         }
 

@@ -29,6 +29,7 @@ jobs:
           cache-dependency-path: |
             Tests/Tests.csproj
             SmartGoldbergEmu.LauncherUpdate/SmartGoldbergEmu.LauncherUpdate.csproj
+            SmartGoldbergEmu.Installer/SmartGoldbergEmu.Installer.csproj
 
       - name: Build Release
         shell: pwsh
@@ -36,6 +37,20 @@ jobs:
           $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
           if (-not $msbuild) { throw 'MSBuild not found.' }
           & $msbuild SmartGoldbergEmu.csproj /t:Build /p:Configuration=Release /p:Platform=x64 /m /v:m /nologo
+          if ($LASTEXITCODE -ne 0) { throw "SmartGoldbergEmu build failed with exit code $LASTEXITCODE." }
+
+      - name: Build Installer
+        shell: pwsh
+        run: |
+          $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+          if (-not $msbuild) { throw 'MSBuild not found.' }
+          & $msbuild SmartGoldbergEmu.Installer\SmartGoldbergEmu.Installer.csproj /t:Restore /p:Configuration=Release /p:Platform=x64 /m /v:m /nologo
+          if ($LASTEXITCODE -ne 0) { throw "Installer restore failed with exit code $LASTEXITCODE." }
+          & $msbuild SmartGoldbergEmu.Installer\SmartGoldbergEmu.Installer.csproj /t:Build /p:Configuration=Release /p:Platform=x64 /p:IncludeSourceRevisionInInformationalVersion=false /m /v:m /nologo
+          if ($LASTEXITCODE -ne 0) { throw "Installer build failed with exit code $LASTEXITCODE." }
+          if (-not (Test-Path -LiteralPath 'SmartGoldbergEmu.Installer\bin\Release\SmartGoldbergEmu-Setup.exe')) {
+            throw 'Missing expected installer binary: SmartGoldbergEmu.Installer\bin\Release\SmartGoldbergEmu-Setup.exe'
+          }
 
       - name: Unit tests
         shell: pwsh

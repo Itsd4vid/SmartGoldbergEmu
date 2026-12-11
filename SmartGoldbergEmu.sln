@@ -9,6 +9,11 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmartGoldbergEmu.LauncherUp
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Tests", "Tests\Tests.csproj", "{84164E2E-C1A1-4F84-A3D1-38E7E1D76C66}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmartGoldbergEmu.Installer", "SmartGoldbergEmu.Installer\SmartGoldbergEmu.Installer.csproj", "{B7E3F2A9-4D1C-4E8B-9F2A-6C1D8E3A5B72}"
+	ProjectSection(ProjectDependencies) = postProject
+		{7FD75B62-9C8F-5418-CA44-20331F2D9743} = {7FD75B62-9C8F-5418-CA44-20331F2D9743}
+	EndProjectSection
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -25,6 +30,10 @@ Global
 		{84164E2E-C1A1-4F84-A3D1-38E7E1D76C66}.Debug|x64.Build.0 = Debug|x64
 		{84164E2E-C1A1-4F84-A3D1-38E7E1D76C66}.Release|x64.ActiveCfg = Release|x64
 		{84164E2E-C1A1-4F84-A3D1-38E7E1D76C66}.Release|x64.Build.0 = Release|x64
+		{B7E3F2A9-4D1C-4E8B-9F2A-6C1D8E3A5B72}.Debug|x64.ActiveCfg = Debug|x64
+		{B7E3F2A9-4D1C-4E8B-9F2A-6C1D8E3A5B72}.Debug|x64.Build.0 = Debug|x64
+		{B7E3F2A9-4D1C-4E8B-9F2A-6C1D8E3A5B72}.Release|x64.ActiveCfg = Release|x64
+		{B7E3F2A9-4D1C-4E8B-9F2A-6C1D8E3A5B72}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

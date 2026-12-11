@@ -106,6 +106,26 @@ namespace SmartGoldbergEmu.Helpers
                     }
                 }
 
+                if (peer != null
+                    && peer.IsPlaying
+                    && peer.AppId != 0
+                    && appData != null
+                    && appData.GetWorkshopModManagerEnabled()
+                    && !string.IsNullOrWhiteSpace(appData.GetFriendHubUrl())
+                    && ServiceLocator.LanGameJoinService.TryGetLibraryGame(peer.AppId) != null)
+                {
+                    if (!addedPlayAction)
+                        EnsureMenuSeparator(menu, ref addedTopGroup);
+                    ulong syncAppId = peer.AppId;
+                    string syncGameName = peer.GameName;
+                    string hubUrl = appData.GetFriendHubUrl();
+                    menu.Items.Add(
+                        "Sync mods from Friend Hub",
+                        null,
+                        (s, e) => OnSyncPeerModsFromHub(owner, syncAppId, syncGameName, hubUrl));
+                    addedPlayAction = true;
+                }
+
                 LanPresencePeer self = presence.GetLocalSelfSnapshot();
                 if (self != null && self.IsPlaying && self.AppId != 0)
                 {
@@ -349,6 +369,166 @@ namespace SmartGoldbergEmu.Helpers
                 "LAN Players",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
+        }
+
+        private static void OnSyncPeerModsFromHub(
+            Form owner,
+            ulong appId,
+            string gameName,
+            string hubUrl)
+        {
+            if (owner == null || owner.IsDisposed || owner.Disposing || appId == 0 || string.IsNullOrWhiteSpace(hubUrl))
+                return;
+
+            string displayGame = !string.IsNullOrWhiteSpace(gameName)
+                ? gameName.Trim()
+                : ("App " + appId.ToString(CultureInfo.InvariantCulture));
+            CancellationToken token = ServiceLocator.ApplicationLifetimeToken;
+            Services.TaskReportService report = ServiceLocator.TaskReportService;
+            report?.StartProgress($"Syncing mods for {displayGame} from Friend Hub...");
+
+            _ = Task.Run(() => SyncPeerModsFromHubAsync(owner, appId, displayGame, hubUrl, report, token), token)
+                .ForgetFaults(Program.LogService, nameof(OnSyncPeerModsFromHub));
+        }
+
+        private static async Task SyncPeerModsFromHubAsync(
+            Form owner,
+            ulong appId,
+            string displayGame,
+            string hubUrl,
+            Services.TaskReportService report,
+            CancellationToken token)
+        {
+            try
+            {
+                RemoteModpackResult remotePack = await ServiceLocator.ModpackSyncService
+                    .FetchModpackFromHubAsync(hubUrl, appId, token)
+                    .ConfigureAwait(false);
+
+                if (token.IsCancellationRequested)
+                {
+                    report?.Clear();
+                    return;
+                }
+
+                if (remotePack == null || !remotePack.Succeeded)
+                {
+                    string err = remotePack != null && !string.IsNullOrWhiteSpace(remotePack.ErrorMessage)
+                        ? remotePack.ErrorMessage
+                        : "Failed to fetch modpack from Friend Hub.";
+                    report?.SetMessageWithAutoClear(
+                        $"Modpack sync failed for {displayGame}: {err}",
+                        Abstractions.TaskReportKind.Error);
+                    TryBeginInvokeIfAlive(owner, () =>
+                        FormMessageBoxHelper.ShowIfAlive(
+                            owner,
+                            err,
+                            "Sync Mods from Friend Hub",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning));
+                    return;
+                }
+
+                var progress = new Progress<string>(status =>
+                {
+                    if (!token.IsCancellationRequested && !string.IsNullOrWhiteSpace(status))
+                        report?.UpdateProgress($"{displayGame}: {status}", 0);
+                });
+
+                ModpackApplyResult applyResult = await ServiceLocator.ModpackSyncService
+                    .ApplyModpackAsync(appId, remotePack, progress, token)
+                    .ConfigureAwait(false);
+
+                if (token.IsCancellationRequested)
+                {
+                    report?.Clear();
+                    return;
+                }
+
+                if (applyResult != null && applyResult.Succeeded)
+                {
+                    string summary = !string.IsNullOrWhiteSpace(applyResult.SummaryMessage)
+                        ? applyResult.SummaryMessage
+                        : string.Format(
+                            CultureInfo.InvariantCulture,
+                            "Synced {0} enabled mod(s) for {1}.",
+                            applyResult.EnabledModsCount,
+                            displayGame);
+                    report?.SetMessageWithAutoClear(summary, Abstractions.TaskReportKind.Info);
+                    TryBeginInvokeIfAlive(owner, () =>
+                        FormMessageBoxHelper.ShowIfAlive(
+                            owner,
+                            summary,
+                            "Sync Mods from Friend Hub",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Information));
+                }
+                else
+                {
+                    string err = applyResult != null && !string.IsNullOrWhiteSpace(applyResult.ErrorMessage)
+                        ? applyResult.ErrorMessage
+                        : "Failed to apply modpack.";
+                    report?.SetMessageWithAutoClear(
+                        $"Modpack sync failed for {displayGame}: {err}",
+                        Abstractions.TaskReportKind.Error);
+                    TryBeginInvokeIfAlive(owner, () =>
+                        FormMessageBoxHelper.ShowIfAlive(
+                            owner,
+                            err,
+                            "Sync Mods from Friend Hub",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning));
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                report?.Clear();
+            }
+            catch (Exception ex)
+            {
+                Program.LogService?.LogWarning("LAN peer modpack sync failed: " + ex.Message);
+                report?.SetMessageWithAutoClear(
+                    $"Modpack sync failed for {displayGame}: {ex.Message}",
+                    Abstractions.TaskReportKind.Error);
+                TryBeginInvokeIfAlive(owner, () =>
+                    FormMessageBoxHelper.ShowIfAlive(
+                        owner,
+                        "Modpack sync failed: " + ex.Message,
+                        "Sync Mods from Friend Hub",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning));
+            }
+        }
+
+        private static void TryBeginInvokeIfAlive(Form owner, Action action)
+        {
+            if (owner == null || action == null || owner.IsDisposed || owner.Disposing)
+                return;
+
+            if (!owner.InvokeRequired)
+            {
+                action();
+                return;
+            }
+
+            if (!owner.IsHandleCreated)
+                return;
+
+            try
+            {
+                owner.BeginInvoke((Action)(() =>
+                {
+                    if (owner.IsDisposed || owner.Disposing)
+                        return;
+                    action();
+                }));
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (InvalidOperationException)
+            {
+            }
         }
 
         private static void OnOpenPeerSteamStore(Form owner, LanPresenceService presence, string steamId)

@@ -5,7 +5,7 @@ namespace SmartGoldbergEmu.Constants
 {
     public static class LauncherReleaseConstants
     {
-        public const string GitHubOwner = "delabarra";
+        public const string GitHubOwner = "Itsd4vid";
         public const string GitHubRepo = "SmartGoldbergEmu";
 
         public const string ReleasesApiUrlFormat =

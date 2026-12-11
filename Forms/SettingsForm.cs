@@ -133,6 +133,8 @@ namespace SmartGoldbergEmu.Forms
 
             if (tabControl != null)
             {
+                EnsureWorkshopTab();
+                EnsureNetworkHubTab();
                 _themedTabSelector = ThemedTabSelector.Attach(this, tabControl);
                 _themedTabSelector.StripHeightChanged += ThemedTabSelector_StripHeightChanged;
             }
@@ -385,6 +387,8 @@ namespace SmartGoldbergEmu.Forms
             ToolTipHelper.SetIfPresent(toolTip, btnOpenSoundsFolder, "Open the global overlay sounds folder in File Explorer");
             ToolTipHelper.SetIfPresent(toolTip, btnOpenFontsFolder, "Open the global overlay fonts folder in File Explorer");
             ToolTipHelper.SetIfPresent(toolTip, btnOpenControllerFolder, "Open the controller glyph images folder in File Explorer");
+            ApplyWorkshopTooltips();
+            ApplyNetworkHubTooltips();
         }
 
         private void InitializeSteamSettingsTooltips()
@@ -554,6 +558,8 @@ namespace SmartGoldbergEmu.Forms
             _isLoading = true;
             LoadGoldbergSettings();
             LoadLanPlayersSettings();
+            LoadWorkshopSettings();
+            LoadNetworkHubSettings();
             _previousSaveLocationIndex = cmbSaveLocation.SelectedIndex;
             StoreInitialState();
             WireUpChangeEvents();
@@ -665,8 +671,10 @@ namespace SmartGoldbergEmu.Forms
             var goldbergResult = SaveGoldbergSettings();
             var avatarResult = await ApplyPendingAvatarAsync().ConfigureAwait(true);
             var lanResult = SaveLanPlayersSettings();
+            var workshopResult = SaveWorkshopSettings();
+            var networkHubResult = SaveNetworkHubSettings();
 
-            if (apiKeyResult.IsValid && goldbergResult.IsSuccess && avatarResult.IsValid && lanResult.IsValid)
+            if (apiKeyResult.IsValid && goldbergResult.IsSuccess && avatarResult.IsValid && lanResult.IsValid && workshopResult.IsValid && networkHubResult.IsValid)
             {
                 if (!string.IsNullOrEmpty(apiKeySkipReason))
                 {
@@ -712,6 +720,10 @@ namespace SmartGoldbergEmu.Forms
                     errorMessages.Add($"Avatar: {avatarResult.ErrorMessage}");
                 if (!lanResult.IsValid)
                     errorMessages.Add($"LAN Players: {lanResult.ErrorMessage}");
+                if (!workshopResult.IsValid)
+                    errorMessages.Add($"Workshop: {workshopResult.ErrorMessage}");
+                if (!networkHubResult.IsValid)
+                    errorMessages.Add($"Network & Hub: {networkHubResult.ErrorMessage}");
 
                 FormMessageBoxHelper.ShowIfAlive(this, $"Failed to save some settings:\n{string.Join("\n", errorMessages)}", "Save Settings",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -1781,6 +1793,9 @@ namespace SmartGoldbergEmu.Forms
                 _themedTabSelector.ApplyColors(_themeService.GetThemeColors(_themeService.EffectiveTheme));
             ConfigureSoundPreviewPlayStopButtons();
             RefreshApiKeyValidationColor();
+            if (!_steamCmdSetupRunning)
+                RefreshSteamCmdStatusLabel();
+            ApplyHubTestStatusColor();
         }
 
         private void ConfigureSoundPreviewPlayStopButtons()
@@ -1850,6 +1865,8 @@ namespace SmartGoldbergEmu.Forms
 
             CancelSound1Preview();
             CancelSound2Preview();
+            CancelSteamCmdSetup();
+            CancelHubHealthCheck();
 
             if (grpSteamWebApi != null)
                 grpSteamWebApi.Layout -= GrpSteamWebApi_Layout;
@@ -2105,6 +2122,12 @@ namespace SmartGoldbergEmu.Forms
             if (ReadLanStatusIndexFromUi() != _initialLanStatusIndex)
                 return true;
             if (!string.Equals(ReadLanCustomStatusFromUi(), _initialLanCustomStatus ?? string.Empty, StringComparison.Ordinal))
+                return true;
+
+            if (HasWorkshopChanges())
+                return true;
+
+            if (HasNetworkHubChanges())
                 return true;
 
             return false;
@@ -2595,6 +2618,8 @@ namespace SmartGoldbergEmu.Forms
             };
             _initialLanStatusIndex = ReadLanStatusIndexFromUi();
             _initialLanCustomStatus = ReadLanCustomStatusFromUi();
+            StoreInitialWorkshopState();
+            StoreInitialNetworkHubState();
             _pendingAvatarChange = PendingAvatarChange.None;
             _pendingAvatarSourcePath = null;
             SyncPersistedSaveLocationFromInitialState();

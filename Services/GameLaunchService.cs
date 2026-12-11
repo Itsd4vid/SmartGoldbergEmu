@@ -521,6 +521,12 @@ namespace SmartGoldbergEmu.Services
                     }
                 }
 
+                if (game.AppId != 0)
+                {
+                    TryEnsureGlobalLanBroadcastsBeforeLaunch(game.AppId);
+                    TrySyncParadoxModsBeforeLaunch(game);
+                }
+
                 // Missing Steam redistributables are prompted in the UI (Install/Skip/Cancel) before LaunchGame.
                 ValidationResult result = LaunchProcess(
                     game,
@@ -2635,6 +2641,91 @@ namespace SmartGoldbergEmu.Services
         public ResolvedLaunchCommand GetResolvedLaunchCommand(GameConfig game, LaunchOption launchOption)
         {
             return ResolveLaunchCommand(game, launchOption, logResolution: false, out _);
+        }
+
+        private void TryEnsureGlobalLanBroadcastsBeforeLaunch(ulong appId)
+        {
+            if (appId == 0)
+                return;
+
+            try
+            {
+                var appData = ServiceLocator.AppDataService;
+                var adapterService = ServiceLocator.NetworkAdapterService;
+                var filesService = ServiceLocator.GoldbergFilesService;
+                if (appData == null || adapterService == null || filesService == null)
+                    return;
+
+                ApplicationSettings settings = appData.LoadApplicationSettings();
+                if (settings == null)
+                    return;
+
+                var broadcastIps = adapterService.GetConfiguredBroadcastIpStrings(settings);
+                if (broadcastIps == null || broadcastIps.Count == 0)
+                    return;
+
+                for (int i = 0; i < broadcastIps.Count; i++)
+                {
+                    string ip = broadcastIps[i];
+                    if (string.IsNullOrWhiteSpace(ip))
+                        continue;
+
+                    SaveResult saveResult = filesService.EnsureIpInCustomBroadcasts(appId, ip);
+                    if (saveResult != null && !saveResult.IsSuccess)
+                    {
+                        _logger?.LogWarning(
+                            $"LAN broadcast IP sync failed for AppId {appId} ({ip}): {saveResult.ErrorMessage}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning($"Global LAN broadcast sync before launch skipped for AppId {appId}: {ex.Message}");
+            }
+        }
+
+        private void TrySyncParadoxModsBeforeLaunch(GameConfig game)
+        {
+            if (game == null || game.AppId == 0)
+                return;
+
+            try
+            {
+                var appData = ServiceLocator.AppDataService;
+                if (appData == null || !appData.GetWorkshopModManagerEnabled() || !appData.GetParadoxModAutoSyncEnabled())
+                    return;
+
+                var syncService = ServiceLocator.ParadoxModSyncService;
+                if (syncService == null || !syncService.IsSupportedParadoxGame(game.AppId))
+                    return;
+
+                ParadoxModSyncResult syncResult = syncService.SyncMods(game.AppId);
+                if (syncResult == null)
+                    return;
+
+                if (syncResult.Succeeded)
+                {
+                    _logger?.LogMessage(
+                        $"Paradox mod sync ({syncResult.GameDisplayName ?? game.AppName}): synced {syncResult.SyncedModCount} enabled mod(s) to {syncResult.DlcLoadJsonPath}");
+                    if (syncResult.Warnings != null)
+                    {
+                        foreach (string warning in syncResult.Warnings)
+                        {
+                            if (!string.IsNullOrWhiteSpace(warning))
+                                _logger?.LogWarning("Paradox mod sync warning: " + warning);
+                        }
+                    }
+                }
+                else
+                {
+                    _logger?.LogWarning(
+                        $"Paradox mod sync failed for AppId {game.AppId}: {syncResult.ErrorMessage}");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning($"Paradox mod auto-sync before launch skipped for AppId {game.AppId}: {ex.Message}");
+            }
         }
     }
 }

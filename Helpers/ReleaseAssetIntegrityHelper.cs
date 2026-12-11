@@ -59,6 +59,15 @@ namespace SmartGoldbergEmu.Helpers
                 "Update download URL must be an HTTPS GitHub release asset URL.");
         }
 
+        public static void EnsureTrustedLauncherDownloadUrl(string url, string configuredFriendHubUrl)
+        {
+            if (PathValidationHelper.IsTrustedLauncherDownloadUrl(url, configuredFriendHubUrl))
+                return;
+
+            throw new InvalidOperationException(
+                "Update download URL must be a trusted HTTPS GitHub release asset URL or configured Friend Hub download URL.");
+        }
+
         public static string TryComputeSha256Hex(string filePath)
         {
             if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))

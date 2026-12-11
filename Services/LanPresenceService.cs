@@ -34,9 +34,13 @@ namespace SmartGoldbergEmu.Services
         private readonly Dictionary<string, List<long>> _inviteAcceptTimestamps =
             new Dictionary<string, List<long>>(StringComparer.Ordinal);
 
+        private static readonly long BroadcastTargetsCacheTtlTicks = TimeSpan.FromSeconds(10).Ticks;
+
         private UdpClient _udp;
         private Timer _heartbeatTimer;
         private Timer _expireTimer;
+        private IReadOnlyList<IPAddress> _cachedBroadcastTargets;
+        private long _cachedBroadcastTargetsUtcTicks;
         private byte[] _avatarJpeg;
         private string _avatarHash = string.Empty;
         private string _localSteamId = string.Empty;
@@ -358,7 +362,98 @@ namespace SmartGoldbergEmu.Services
             _inviteAcceptTimestamps.Clear();
             _localJoinArguments = string.Empty;
             _lastAdvertisedJoinArguments = string.Empty;
+            _cachedBroadcastTargets = null;
+            _cachedBroadcastTargetsUtcTicks = 0;
             Interlocked.Exchange(ref _receiveLoopRunning, 0);
+        }
+
+        public void RefreshBroadcastTargets()
+        {
+            RefreshBroadcastTargetsInternal();
+        }
+
+        private IReadOnlyList<IPAddress> RefreshBroadcastTargetsInternal()
+        {
+            IReadOnlyList<IPAddress> resolved = null;
+            try
+            {
+                ApplicationSettings settings = ServiceLocator.AppDataService.LoadApplicationSettings();
+                resolved = ServiceLocator.NetworkAdapterService.ResolveBroadcastAddresses(
+                    settings != null ? settings.LanSelectedNetworks : null,
+                    settings != null ? settings.LanExtraBroadcastIps : null,
+                    includeGlobalBroadcast: true);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogDebug("LAN presence broadcast target resolution failed: " + ex.Message);
+            }
+
+            if (resolved == null || resolved.Count == 0)
+                resolved = new[] { IPAddress.Broadcast };
+
+            lock (_gate)
+            {
+                _cachedBroadcastTargets = resolved;
+                _cachedBroadcastTargetsUtcTicks = DateTime.UtcNow.Ticks;
+            }
+
+            return resolved;
+        }
+
+        private bool SendToBroadcastTargets(UdpClient udp, byte[] bytes)
+        {
+            if (udp == null || bytes == null || bytes.Length == 0)
+                return false;
+
+            IReadOnlyList<IPAddress> targets = null;
+            bool needsRefresh = false;
+            long nowTicks = DateTime.UtcNow.Ticks;
+            lock (_gate)
+            {
+                if (_disposed)
+                    return false;
+
+                if (_cachedBroadcastTargets != null
+                    && _cachedBroadcastTargets.Count > 0
+                    && nowTicks - _cachedBroadcastTargetsUtcTicks < BroadcastTargetsCacheTtlTicks)
+                {
+                    targets = _cachedBroadcastTargets;
+                }
+                else
+                {
+                    needsRefresh = true;
+                }
+            }
+
+            if (needsRefresh)
+                targets = RefreshBroadcastTargetsInternal();
+
+            if (targets == null || targets.Count == 0)
+                targets = new[] { IPAddress.Broadcast };
+
+            bool anySent = false;
+            for (int i = 0; i < targets.Count; i++)
+            {
+                IPAddress target = targets[i];
+                if (target == null)
+                    continue;
+
+                try
+                {
+                    udp.Send(bytes, bytes.Length, new IPEndPoint(target, LanPresenceConstants.UdpPort));
+                    anySent = true;
+                }
+                catch (ObjectDisposedException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogDebug("LAN presence broadcast send to " + target + " failed: " + ex.Message);
+                }
+            }
+
+            return anySent;
         }
 
         private void OnHeartbeat(object state)
@@ -403,7 +498,7 @@ namespace SmartGoldbergEmu.Services
                 {
                     byte[] bytes = Encoding.UTF8.GetBytes(payload);
                     if (bytes.Length <= LanPresenceConstants.MaxPacketBytes)
-                        udp.Send(bytes, bytes.Length, new IPEndPoint(IPAddress.Broadcast, LanPresenceConstants.UdpPort));
+                        SendToBroadcastTargets(udp, bytes);
                 }
 
                 if (localPresenceChanged)
@@ -905,8 +1000,7 @@ namespace SmartGoldbergEmu.Services
 
             try
             {
-                udp.Send(payload, payload.Length, new IPEndPoint(IPAddress.Broadcast, LanPresenceConstants.UdpPort));
-                return true;
+                return SendToBroadcastTargets(udp, payload);
             }
             catch (Exception ex)
             {
@@ -1184,7 +1278,7 @@ namespace SmartGoldbergEmu.Services
                 byte[] bytes = Encoding.UTF8.GetBytes(payload);
                 if (bytes.Length > LanPresenceConstants.MaxPacketBytes)
                     return;
-                udp.Send(bytes, bytes.Length, new IPEndPoint(IPAddress.Broadcast, LanPresenceConstants.UdpPort));
+                SendToBroadcastTargets(udp, bytes);
             }
             catch (Exception ex)
             {
@@ -1264,7 +1358,7 @@ namespace SmartGoldbergEmu.Services
             {
                 // Broadcast like presence heartbeats. Unicast-only replies are often dropped when
                 // a host firewall allowed the inbound broadcast request asymmetrically.
-                udp.Send(bytes, bytes.Length, new IPEndPoint(IPAddress.Broadcast, LanPresenceConstants.UdpPort));
+                SendToBroadcastTargets(udp, bytes);
             }
             catch (Exception ex)
             {

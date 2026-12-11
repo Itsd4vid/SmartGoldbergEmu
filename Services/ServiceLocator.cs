@@ -92,6 +92,18 @@ namespace SmartGoldbergEmu.Services
         private static readonly Lazy<LanPresenceService> _lanPresenceService = new Lazy<LanPresenceService>();
         private static readonly Lazy<LanGameJoinService> _lanGameJoinService = new Lazy<LanGameJoinService>();
         private static readonly Lazy<LanChatService> _lanChatService = new Lazy<LanChatService>();
+        private static readonly Lazy<WorkshopSearchService> _workshopSearchService =
+            new Lazy<WorkshopSearchService>(() => new WorkshopSearchService(LogService));
+        private static readonly Lazy<SteamCmdService> _steamCmdService =
+            new Lazy<SteamCmdService>(() => new SteamCmdService(LogService));
+        private static readonly Lazy<GameModStateService> _gameModStateService =
+            new Lazy<GameModStateService>(() => new GameModStateService(LogService));
+        private static readonly Lazy<ParadoxModSyncService> _paradoxModSyncService =
+            new Lazy<ParadoxModSyncService>(() => new ParadoxModSyncService(GameModStateService, LogService));
+        private static readonly Lazy<NetworkAdapterService> _networkAdapterService =
+            new Lazy<NetworkAdapterService>(() => new NetworkAdapterService(LogService));
+        private static readonly Lazy<ModpackSyncService> _modpackSyncService =
+            new Lazy<ModpackSyncService>(() => new ModpackSyncService(LogService, GameModStateService, SteamCmdService, ParadoxModSyncService));
 
         public static ILogService LogService => _logService.Value;
 
@@ -222,6 +234,18 @@ namespace SmartGoldbergEmu.Services
 
         public static LanChatService LanChatService => _lanChatService.Value;
 
+        public static WorkshopSearchService WorkshopSearchService => _workshopSearchService.Value;
+
+        public static SteamCmdService SteamCmdService => _steamCmdService.Value;
+
+        public static GameModStateService GameModStateService => _gameModStateService.Value;
+
+        public static ParadoxModSyncService ParadoxModSyncService => _paradoxModSyncService.Value;
+
+        public static NetworkAdapterService NetworkAdapterService => _networkAdapterService.Value;
+
+        public static ModpackSyncService ModpackSyncService => _modpackSyncService.Value;
+
         // Idempotent. Prefer calling from MainForm close (dispose-then-close); Program also calls after the message loop as a safety net.
         // Order: cancel app lifetime → cancel delayed launch work → dispose Steam/images/theme → drop TaskReportService ref.
         internal static void DisposeApplicationResources()
@@ -268,6 +292,24 @@ namespace SmartGoldbergEmu.Services
             {
                 if (_steamProductInfoService.IsValueCreated)
                     _steamProductInfoService.Value.Dispose();
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                if (_workshopSearchService.IsValueCreated)
+                    _workshopSearchService.Value.Dispose();
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                if (_modpackSyncService.IsValueCreated)
+                    _modpackSyncService.Value.Dispose();
             }
             catch
             {

@@ -197,6 +197,10 @@ namespace SmartGoldbergEmu.Forms
                 tlpFooter.RowStyles[0] = new RowStyle(SizeType.AutoSize);
             }
 
+            btnOk.AutoSize = true;
+            btnOk.MinimumSize = new Size(75, 23);
+            btnCancel.AutoSize = true;
+            btnCancel.MinimumSize = new Size(75, 23);
             btnOk.Text = string.IsNullOrWhiteSpace(_content.OkButtonText) ? "OK" : _content.OkButtonText.Trim();
             btnCancel.Text = string.IsNullOrWhiteSpace(_content.CancelButtonText) ? "Cancel" : _content.CancelButtonText.Trim();
             btnCancel.Visible = _content.ShowCancelButton;
