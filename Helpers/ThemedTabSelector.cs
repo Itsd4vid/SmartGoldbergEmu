@@ -14,10 +14,10 @@ namespace SmartGoldbergEmu.Helpers
         internal const string SelectorButtonSelectedTag = "TabSelectorButtonSelected";
 
         private const float MaxFontSize = 8f;
-        private const float MinFontSize = 6.5f;
-        private const int ButtonHeight = 22;
+        private const float MinFontSize = 7.5f;
+        private const int ButtonHeight = 26;
         private const int ButtonGap = 2;
-        private const int HorizontalTextPadding = 8;
+        private const int HorizontalTextPadding = 14;
 
         private readonly Form _host;
         private readonly TabControl _tabControl;
@@ -105,7 +105,7 @@ namespace SmartGoldbergEmu.Helpers
             _strip.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             BuildButtons();
-            LayoutButtonsOneLine();
+            LayoutButtons();
 
             _host.Controls.Add(_strip);
             int tabChildIndex = _host.Controls.GetChildIndex(_tabControl);
@@ -196,21 +196,21 @@ namespace SmartGoldbergEmu.Helpers
                 return;
 
             BuildButtons();
-            LayoutButtonsOneLine();
+            LayoutButtons();
             SyncSelectionFromTabControl();
         }
 
         private void Strip_Layout(object sender, LayoutEventArgs e)
         {
-            LayoutButtonsOneLine();
+            LayoutButtons();
         }
 
         private void Strip_SizeChanged(object sender, EventArgs e)
         {
-            LayoutButtonsOneLine();
+            LayoutButtons();
         }
 
-        private void LayoutButtonsOneLine()
+        private void LayoutButtons()
         {
             if (_disposed || _layingOut || _strip.IsDisposed || _buttons.Count == 0)
                 return;
@@ -222,55 +222,65 @@ namespace SmartGoldbergEmu.Helpers
                 if (availableWidth <= 1 && _strip.Width > 0)
                     availableWidth = Math.Max(1, _strip.Width - _strip.Padding.Horizontal);
 
-                int gapTotal = ButtonGap * Math.Max(0, _buttons.Count - 1);
-                int contentWidth = Math.Max(1, availableWidth - gapTotal);
-
                 FontFamily family = _buttons[0].Font.FontFamily;
-                float fontSize = MaxFontSize;
-                int[] widths = new int[_buttons.Count];
+                int gapTotal = ButtonGap * Math.Max(0, _buttons.Count - 1);
+                int singleRowContentWidth = Math.Max(1, availableWidth - gapTotal);
 
-                while (true)
+                float chosenFontSize = MaxFontSize;
+                int[] singleRowWidths = null;
+                bool fitsSingleRow = false;
+
+                for (float fontSize = MaxFontSize; fontSize >= MinFontSize - 0.01f; fontSize -= 0.5f)
                 {
-                    using (var measureFont = new Font(family, fontSize, FontStyle.Regular))
+                    float candidateSize = Math.Max(MinFontSize, fontSize);
+                    int[] measured = MeasureButtonWidths(family, candidateSize);
+                    int total = 0;
+                    for (int i = 0; i < measured.Length; i++)
+                        total += measured[i];
+
+                    if (total <= singleRowContentWidth)
                     {
-                        int total = 0;
-                        for (int i = 0; i < _buttons.Count; i++)
-                        {
-                            Size textSize = TextRenderer.MeasureText(
-                                _buttons[i].Text,
-                                measureFont,
-                                new Size(int.MaxValue, ButtonHeight),
-                                TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
-                            widths[i] = textSize.Width + HorizontalTextPadding;
-                            total += widths[i];
-                        }
-
-                        if (total <= contentWidth || fontSize <= MinFontSize)
-                        {
-                            if (total < contentWidth)
-                                DistributeExtraWidth(widths, contentWidth - total);
-                            else if (total > contentWidth)
-                                ShrinkWidthsToFit(widths, total, contentWidth);
-
-                            ApplyFontToButtons(family, fontSize);
-                            break;
-                        }
+                        chosenFontSize = candidateSize;
+                        singleRowWidths = measured;
+                        DistributeExtraWidth(singleRowWidths, singleRowContentWidth - total);
+                        fitsSingleRow = true;
+                        break;
                     }
-
-                    fontSize -= 0.5f;
-                    if (fontSize < MinFontSize)
-                        fontSize = MinFontSize;
                 }
 
-                int x = _strip.Padding.Left;
-                int y = _strip.Padding.Top;
-                for (int i = 0; i < _buttons.Count; i++)
+                List<int[]> rows;
+                int[] rowCounts;
+                if (fitsSingleRow)
                 {
-                    _buttons[i].SetBounds(x, y, Math.Max(1, widths[i]), ButtonHeight);
-                    x += widths[i] + ButtonGap;
+                    rows = new List<int[]>(1) { singleRowWidths };
+                    rowCounts = new[] { _buttons.Count };
+                }
+                else
+                {
+                    chosenFontSize = MaxFontSize;
+                    int[] naturalWidths = MeasureButtonWidths(family, chosenFontSize);
+                    rows = ComputeRowPartition(naturalWidths, availableWidth, ButtonGap, out rowCounts);
                 }
 
-                int stripHeight = _strip.Padding.Vertical + ButtonHeight;
+                ApplyFontToButtons(family, chosenFontSize);
+
+                int buttonIndex = 0;
+                int y = _strip.Padding.Top;
+                for (int r = 0; r < rows.Count; r++)
+                {
+                    int[] widths = rows[r];
+                    int x = _strip.Padding.Left;
+                    for (int c = 0; c < widths.Length; c++)
+                    {
+                        _buttons[buttonIndex].SetBounds(x, y, Math.Max(1, widths[c]), ButtonHeight);
+                        x += widths[c] + ButtonGap;
+                        buttonIndex++;
+                    }
+                    y += ButtonHeight + ButtonGap;
+                }
+
+                int rowCount = Math.Max(1, rows.Count);
+                int stripHeight = CalculateStripHeight(rowCount, _strip.Padding.Vertical);
                 if (_strip.Height != stripHeight)
                     _strip.Height = stripHeight;
 
@@ -280,6 +290,160 @@ namespace SmartGoldbergEmu.Helpers
             {
                 _layingOut = false;
             }
+        }
+
+        private int[] MeasureButtonWidths(FontFamily family, float fontSize)
+        {
+            var widths = new int[_buttons.Count];
+            using (var measureFont = new Font(family, fontSize, FontStyle.Regular))
+            {
+                for (int i = 0; i < _buttons.Count; i++)
+                {
+                    Size textSize = TextRenderer.MeasureText(
+                        _buttons[i].Text,
+                        measureFont,
+                        new Size(int.MaxValue, ButtonHeight),
+                        TextFormatFlags.SingleLine);
+                    widths[i] = textSize.Width + HorizontalTextPadding;
+                }
+            }
+            return widths;
+        }
+
+        internal static int CalculateStripHeight(int rowCount, int verticalPadding)
+        {
+            int effectiveRows = Math.Max(1, rowCount);
+            return Math.Max(0, verticalPadding)
+                + (effectiveRows * ButtonHeight)
+                + (Math.Max(0, effectiveRows - 1) * ButtonGap);
+        }
+
+        internal static List<int[]> ComputeRowPartition(
+            int[] naturalWidths,
+            int availableWidth,
+            int buttonGap,
+            out int[] rowCounts)
+        {
+            if (naturalWidths == null || naturalWidths.Length == 0)
+            {
+                rowCounts = Array.Empty<int>();
+                return new List<int[]>();
+            }
+
+            int n = naturalWidths.Length;
+            int safeAvailable = Math.Max(1, availableWidth);
+            int safeGap = Math.Max(0, buttonGap);
+
+            // Find the fewest rows (1..n) where every row fits without clipping.
+            int[][] chosenSlices = null;
+            for (int targetRows = 1; targetRows <= n; targetRows++)
+            {
+                int[][] evenSlices = BuildBalancedSlices(naturalWidths, targetRows);
+                if (AllRowsFit(evenSlices, safeAvailable, safeGap))
+                {
+                    chosenSlices = evenSlices;
+                    break;
+                }
+
+                int[][] greedySlices = BuildGreedySlices(naturalWidths, safeAvailable, safeGap);
+                if (greedySlices.Length <= targetRows && AllRowsFit(greedySlices, safeAvailable, safeGap))
+                {
+                    chosenSlices = greedySlices;
+                    break;
+                }
+            }
+
+            // Fallback when an individual button label is wider than availableWidth: one button per row.
+            if (chosenSlices == null)
+                chosenSlices = BuildBalancedSlices(naturalWidths, n);
+
+            var rows = new List<int[]>(chosenSlices.Length);
+            rowCounts = new int[chosenSlices.Length];
+            for (int r = 0; r < chosenSlices.Length; r++)
+            {
+                int[] rowWidths = chosenSlices[r];
+                rowCounts[r] = rowWidths.Length;
+                int rowGapTotal = safeGap * Math.Max(0, rowWidths.Length - 1);
+                int rowContentWidth = Math.Max(1, safeAvailable - rowGapTotal);
+
+                int rowSum = 0;
+                for (int c = 0; c < rowWidths.Length; c++)
+                    rowSum += rowWidths[c];
+
+                if (rowSum < rowContentWidth)
+                    DistributeExtraWidth(rowWidths, rowContentWidth - rowSum);
+                else if (rowSum > rowContentWidth)
+                    ShrinkWidthsToFit(rowWidths, rowSum, rowContentWidth);
+
+                rows.Add(rowWidths);
+            }
+
+            return rows;
+        }
+
+        private static bool AllRowsFit(int[][] slices, int availableWidth, int buttonGap)
+        {
+            for (int r = 0; r < slices.Length; r++)
+            {
+                int[] row = slices[r];
+                int total = buttonGap * Math.Max(0, row.Length - 1);
+                for (int c = 0; c < row.Length; c++)
+                    total += row[c];
+                if (total > availableWidth)
+                    return false;
+            }
+            return true;
+        }
+
+        private static int[][] BuildBalancedSlices(int[] naturalWidths, int rowCount)
+        {
+            int n = naturalWidths.Length;
+            int effectiveRows = Math.Max(1, Math.Min(rowCount, n));
+            var slices = new int[effectiveRows][];
+            int baseSize = n / effectiveRows;
+            int remainder = n % effectiveRows;
+            int offset = 0;
+
+            for (int r = 0; r < effectiveRows; r++)
+            {
+                int count = baseSize + (r < remainder ? 1 : 0);
+                var slice = new int[count];
+                Array.Copy(naturalWidths, offset, slice, 0, count);
+                slices[r] = slice;
+                offset += count;
+            }
+
+            return slices;
+        }
+
+        private static int[][] BuildGreedySlices(int[] naturalWidths, int availableWidth, int buttonGap)
+        {
+            var slices = new List<int[]>();
+            var current = new List<int>();
+            int currentWidth = 0;
+
+            for (int i = 0; i < naturalWidths.Length; i++)
+            {
+                int nextWidth = naturalWidths[i];
+                int needed = current.Count == 0 ? nextWidth : (currentWidth + buttonGap + nextWidth);
+                if (current.Count > 0 && needed > availableWidth)
+                {
+                    slices.Add(current.ToArray());
+                    current.Clear();
+                    current.Add(nextWidth);
+                    currentWidth = nextWidth;
+                }
+                else
+                {
+                    current.Add(nextWidth);
+                    currentWidth = needed;
+                }
+            }
+
+            if (current.Count > 0)
+                slices.Add(current.ToArray());
+
+            return slices.ToArray();
         }
 
         private void ApplyFontToButtons(FontFamily family, float fontSize)
